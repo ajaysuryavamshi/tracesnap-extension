@@ -1,0 +1,131 @@
+import {
+  ARCHIVE_PATHS,
+  SessionManifestSchema,
+  type SessionManifest,
+} from '@tracesnap/trace-schema';
+import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import {
+  getSessionActions,
+  getSessionConsole,
+  getSessionManifest,
+  getSessionNetwork,
+  getSessionScreenshots,
+} from '../shared/db';
+
+const encoder = new TextEncoder();
+
+export interface ExportResult {
+  fileName: string;
+  byteSize: number;
+  manifest: SessionManifest;
+}
+
+function formatExportTimestamp(epochMs: number): string {
+  const d = new Date(epochMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+export async function buildTraceZipBlob(
+  sessionId: string,
+): Promise<{ blob: Blob; fileName: string; manifest: SessionManifest }> {
+  const [rawManifest, actions, network, consoleEvents, screenshots] =
+    await Promise.all([
+      getSessionManifest(sessionId),
+      getSessionActions(sessionId),
+      getSessionNetwork(sessionId),
+      getSessionConsole(sessionId),
+      getSessionScreenshots(sessionId),
+    ]);
+
+  if (!rawManifest) {
+    throw new Error('No session manifest found in IndexedDB for this trace.');
+  }
+
+  // Reconcile final counts from persisted IndexedDB records
+  const reconciledManifest = SessionManifestSchema.parse({
+    ...rawManifest,
+    counts: {
+      actions: actions.length,
+      network: network.length,
+      console: consoleEvents.length,
+      errors: consoleEvents.filter(
+        (ev) =>
+          ev.level === 'error' ||
+          ev.level === 'pageerror' ||
+          ev.level === 'unhandledrejection',
+      ).length,
+      screenshots: screenshots.length,
+    },
+    screenshots: screenshots.map((s) => s.meta),
+  });
+
+  const chunks: Uint8Array[] = [];
+  let finishResolve!: () => void;
+  let finishReject!: (err: Error) => void;
+  const done = new Promise<void>((resolve, reject) => {
+    finishResolve = resolve;
+    finishReject = reject;
+  });
+
+  const zip = new Zip((err, data, final) => {
+    if (err) {
+      finishReject(err);
+      return;
+    }
+    if (data && data.byteLength > 0) {
+      chunks.push(data);
+    }
+    if (final) {
+      finishResolve();
+    }
+  });
+
+  const addJsonFile = (path: string, value: unknown) => {
+    const file = new ZipDeflate(path, { level: 6 });
+    zip.add(file);
+    file.push(encoder.encode(JSON.stringify(value, null, 2)), true);
+  };
+
+  addJsonFile(ARCHIVE_PATHS.manifest, reconciledManifest);
+  addJsonFile(ARCHIVE_PATHS.actions, actions);
+  addJsonFile(ARCHIVE_PATHS.network, network);
+  addJsonFile(ARCHIVE_PATHS.console, consoleEvents);
+
+  // Store already-compressed WebP/JPEG screenshots without re-deflating
+  for (const shot of screenshots) {
+    const bytes = new Uint8Array(await shot.blob.arrayBuffer());
+    const entry = new ZipPassThrough(shot.meta.path);
+    zip.add(entry);
+    entry.push(bytes, true);
+  }
+
+  zip.end();
+  await done;
+
+  const blob = new Blob(chunks as BlobPart[], { type: 'application/zip' });
+  const fileName = `trace-${formatExportTimestamp(reconciledManifest.startedAt)}.zip`;
+
+  return { blob, fileName, manifest: reconciledManifest };
+}
+
+export async function exportSessionZip(
+  sessionId: string,
+): Promise<ExportResult> {
+  const { blob, fileName, manifest } = await buildTraceZipBlob(sessionId);
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = fileName;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+  }
+
+  return { fileName, byteSize: blob.size, manifest };
+}

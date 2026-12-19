@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TraceSnap Recorder</title>
+    <link rel="stylesheet" href="./src/sidepanel/sidepanel.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <span class="brand-ring"></span>
+            <span class="brand-dot"></span>
+          </div>
+          <div>
+            <h1 class="brand-name">TraceSnap</h1>
+            <p class="brand-sub">Trace Evidence Recorder</p>
+          </div>
+        </div>
+        <span id="status-badge" class="status-badge status-idle">
+          <span class="status-dot"></span>
+          <span id="status-text">Idle</span>
+        </span>
+      </header>
+
+      <section class="card session-card">
+        <div class="field">
+          <label for="session-title" class="field-label">Session title</label>
+          <input
+            id="session-title"
+            type="text"
+            class="text-input"
+            placeholder="e.g. Checkout coupon flow"
+            maxlength="120"
+          />
+        </div>
+
+        <div class="timer-row">
+          <span class="timer-label">Elapsed</span>
+          <span id="elapsed-timer" class="timer-value">00:00</span>
+        </div>
+
+        <div class="controls">
+          <button id="btn-start" class="btn btn-primary" type="button">
+            Start Recording
+          </button>
+          <button id="btn-pause" class="btn btn-secondary" type="button" hidden>
+            Pause
+          </button>
+          <button id="btn-resume" class="btn btn-primary" type="button" hidden>
+            Resume
+          </button>
+          <button id="btn-stop" class="btn btn-danger" type="button" hidden>
+            Stop
+          </button>
+        </div>
+
+        <div class="secondary-controls">
+          <button
+            id="btn-snapshot"
+            class="btn btn-ghost"
+            type="button"
+            disabled
+            title="Capture an immediate WebP screenshot"
+          >
+            Snap Screen
+          </button>
+          <button
+            id="btn-export"
+            class="btn btn-accent"
+            type="button"
+            disabled
+          >
+            Export ZIP
+          </button>
+          <button
+            id="btn-new"
+            class="btn btn-ghost"
+            type="button"
+            hidden
+          >
+            New
+          </button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <span class="section-title">Live Events</span>
+          <span id="count-total" class="total-pill">0 total</span>
+        </div>
+        <div class="counters">
+          <div class="counter-tile">
+            <span class="counter-value" id="count-actions">0</span>
+            <span class="counter-label">Actions</span>
+          </div>
+          <div class="counter-tile">
+            <span class="counter-value" id="count-network">0</span>
+            <span class="counter-label">Network</span>
+          </div>
+          <div class="counter-tile">
+            <span class="counter-value" id="count-console">0</span>
+            <span class="counter-label">Console</span>
+          </div>
+          <div class="counter-tile counter-errors">
+            <span class="counter-value" id="count-errors">0</span>
+            <span class="counter-label">Errors</span>
+          </div>
+          <div class="counter-tile counter-shots">
+            <span class="counter-value" id="count-screenshots">0</span>
+            <span class="counter-label">Shots</span>
+          </div>
+        </div>
+        <p id="cap-warning" class="inline-note note-warn" hidden>
+          Screenshot cap reached (300). Events continue recording without new images.
+        </p>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <span class="section-title">Capture Settings</span>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name">Redact Secrets &amp; PII</div>
+            <div class="setting-desc">
+              Masks Authorization, Cookie, Set-Cookie, X-API-Key, tokens &amp; passwords before saving.
+            </div>
+          </div>
+          <label class="switch" aria-label="Toggle secret redaction">
+            <input id="toggle-redaction" type="checkbox" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="setting-block">
+          <div class="setting-name">Capture Mode</div>
+          <div class="segmented" role="group" aria-label="Capture mode">
+            <button
+              id="mode-standard"
+              type="button"
+              class="seg-btn active"
+              data-mode="standard"
+            >
+              Standard
+            </button>
+            <button
+              id="mode-deep"
+              type="button"
+              class="seg-btn"
+              data-mode="deep"
+            >
+              Deep Mode
+            </button>
+          </div>
+          <p id="mode-standard-note" class="inline-note">
+            Captures actions, throttled WebP screenshots, console logs, and network metadata + correlation headers (<code>E2ERequestID</code>, <code>traceparent</code>) silently.
+          </p>
+          <p id="mode-deep-note" class="inline-note note-warn" hidden>
+            <strong>Debugging bar notice:</strong> Deep Mode requests the optional <code>debugger</code> permission to capture request/response bodies. Chrome will display a yellow/grey <em>&ldquo;started debugging this browser&rdquo;</em> bar while recording.
+          </p>
+        </div>
+      </section>
+
+      <div id="toast" class="toast" hidden></div>
+
+      <section class="card history-card">
+        <div class="section-head">
+          <span class="section-title">Saved Sessions (IndexedDB)</span>
+          <button id="btn-refresh-history" class="link-btn" type="button">
+            Refresh
+          </button>
+        </div>
+        <div id="history-list" class="history-list">
+          <p class="empty-state">No recorded sessions yet.</p>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="./src/sidepanel/sidepanel.ts"></script>
+  </body>
+</html>

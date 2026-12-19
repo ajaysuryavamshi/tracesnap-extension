@@ -1,0 +1,26 @@
+{
+  "name": "tracesnap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Playwright Trace Viewer-style evidence recorder Chrome Extension (MV3) and trace viewer monorepo",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @tracesnap/trace-schema && npm run build -w @tracesnap/extension && npm run build -w @tracesnap/trace-viewer",
+    "build:schema": "npm run build -w @tracesnap/trace-schema",
+    "build:extension": "npm run build -w @tracesnap/extension",
+    "build:viewer": "npm run build -w @tracesnap/trace-viewer",
+    "dev:viewer": "npm run dev -w @tracesnap/trace-viewer",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
