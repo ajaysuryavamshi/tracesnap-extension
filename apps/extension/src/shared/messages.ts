@@ -1,5 +1,6 @@
 import type {
   ActionType,
+  BoundingBox,
   CaptureMode,
   ConsoleLevel,
   ConsoleSource,
@@ -13,6 +14,8 @@ import type {
 export interface ExtensionPreferences {
   redactionEnabled: boolean;
   captureMode: CaptureMode;
+  autoCaptureScreenshots: boolean;
+  captureBeforeAfter: boolean;
 }
 
 export interface ActiveSessionState {
@@ -29,6 +32,8 @@ export interface ActiveSessionState {
   finalUrl: string;
   captureMode: CaptureMode;
   redactionEnabled: boolean;
+  autoCaptureScreenshots: boolean;
+  captureBeforeAfter: boolean;
   debuggerAttached: boolean;
   screenshotCapReached: boolean;
   counts: EventCounts;
@@ -36,7 +41,7 @@ export interface ActiveSessionState {
 }
 
 export interface ContentActionPayload {
-  type: Extract<ActionType, 'click' | 'input' | 'change' | 'submit'>;
+  type: Extract<ActionType, 'click' | 'input' | 'change' | 'blur' | 'submit'>;
   timestamp: number;
   url: string;
   pageTitle?: string;
@@ -44,7 +49,15 @@ export interface ContentActionPayload {
   value?: string;
   redacted?: boolean;
   coordinates?: Coordinates;
+  boundingBox?: BoundingBox;
   meta?: Record<string, unknown>;
+}
+
+export interface ContentNavigationPayload {
+  fromUrl: string;
+  toUrl: string;
+  navigationType: string;
+  timestamp: number;
 }
 
 export interface ContentConsolePayload {
@@ -67,9 +80,12 @@ export type RuntimeMessage =
   | { type: 'FLUSH_SESSION' }
   | { type: 'SET_REDACTION'; enabled: boolean }
   | { type: 'SET_CAPTURE_MODE'; mode: CaptureMode }
+  | { type: 'SET_AUTO_CAPTURE'; enabled: boolean }
+  | { type: 'SET_BEFORE_AFTER'; enabled: boolean }
   | { type: 'CAPTURE_MANUAL_SCREENSHOT' }
   | { type: 'CONTENT_GET_STATUS' }
   | { type: 'CONTENT_ACTION'; payload: ContentActionPayload }
+  | { type: 'CONTENT_NAVIGATION'; payload: ContentNavigationPayload }
   | { type: 'CONTENT_CONSOLE'; payload: ContentConsolePayload }
   | { type: 'CONTENT_VIEWPORT'; viewport: Viewport; userAgent: string };
 
@@ -117,6 +133,8 @@ export function createIdleSessionState(
     finalUrl: '',
     captureMode: prefs.captureMode,
     redactionEnabled: prefs.redactionEnabled,
+    autoCaptureScreenshots: prefs.autoCaptureScreenshots,
+    captureBeforeAfter: prefs.captureBeforeAfter,
     debuggerAttached: false,
     screenshotCapReached: false,
     counts: createEmptyCounts(),

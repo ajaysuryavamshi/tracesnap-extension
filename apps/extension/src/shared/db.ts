@@ -173,12 +173,42 @@ export async function saveActionEvent(event: ActionEvent): Promise<void> {
   await putRecord(STORE_ACTIONS, event);
 }
 
+export async function getActionEvent(
+  id: string,
+): Promise<ActionEvent | undefined> {
+  return getRecord<ActionEvent>(STORE_ACTIONS, id);
+}
+
+export async function patchActionEvent(
+  id: string,
+  patch: Partial<ActionEvent>,
+): Promise<void> {
+  const existing = await getActionEvent(id);
+  if (!existing) return;
+  await putRecord(STORE_ACTIONS, { ...existing, ...patch });
+}
+
 export async function saveNetworkEvent(event: NetworkEvent): Promise<void> {
   await putRecord(STORE_NETWORK, event);
 }
 
 export async function saveConsoleEvent(event: ConsoleEvent): Promise<void> {
   await putRecord(STORE_CONSOLE, event);
+}
+
+export async function getConsoleEvent(
+  id: string,
+): Promise<ConsoleEvent | undefined> {
+  return getRecord<ConsoleEvent>(STORE_CONSOLE, id);
+}
+
+export async function patchConsoleEvent(
+  id: string,
+  patch: Partial<ConsoleEvent>,
+): Promise<void> {
+  const existing = await getConsoleEvent(id);
+  if (!existing) return;
+  await putRecord(STORE_CONSOLE, { ...existing, ...patch });
 }
 
 export async function saveScreenshot(record: StoredScreenshot): Promise<void> {

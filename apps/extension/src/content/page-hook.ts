@@ -1,4 +1,8 @@
-import { MAX_CONSOLE_TEXT_LENGTH, PAGE_EVENT_MARKER } from '../shared/constants';
+import {
+  MAX_CONSOLE_TEXT_LENGTH,
+  PAGE_EVENT_MARKER,
+  PAGE_ROUTE_MARKER,
+} from '../shared/constants';
 import type { ConsoleLevel, ConsoleSource } from '@tracesnap/trace-schema';
 
 declare global {
@@ -214,4 +218,44 @@ declare global {
       // Never disrupt page rejection handling
     }
   });
+
+  // SPA route change hooks (pushState, replaceState, popstate, hashchange)
+  let lastRouteUrl = location.href;
+  function emitRouteChange(navigationType: string): void {
+    try {
+      const nextUrl = location.href;
+      if (nextUrl === lastRouteUrl) return;
+      const fromUrl = lastRouteUrl;
+      lastRouteUrl = nextUrl;
+      window.postMessage(
+        {
+          __tracesnap: PAGE_ROUTE_MARKER,
+          payload: {
+            fromUrl,
+            toUrl: nextUrl,
+            navigationType,
+            timestamp: Date.now(),
+          },
+        },
+        '*',
+      );
+    } catch {
+      // Never disrupt host page routing
+    }
+  }
+
+  for (const method of ['pushState', 'replaceState'] as const) {
+    const original = history[method];
+    if (typeof original !== 'function') continue;
+    history[method] = function (
+      ...args: Parameters<History['pushState']>
+    ) {
+      const result = original.apply(this, args);
+      emitRouteChange(method);
+      return result;
+    };
+  }
+
+  window.addEventListener('popstate', () => emitRouteChange('popstate'));
+  window.addEventListener('hashchange', () => emitRouteChange('hashchange'));
 })();

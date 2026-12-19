@@ -56,5 +56,6 @@ export type TimelineStep =
 
 export interface ScreenshotMatch {
   screenshot: LoadedScreenshot;
+  beforeScreenshot?: LoadedScreenshot;
   exact: boolean;
 }

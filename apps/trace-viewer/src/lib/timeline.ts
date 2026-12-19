@@ -47,16 +47,23 @@ export function findScreenshotForStep(
     return { screenshot: screenshots[0]!, exact: false };
   }
 
+  const beforeScreenshot =
+    step.kind === 'action' && step.event.beforeScreenshotId
+      ? screenshots.find((s) => s.meta.id === step.event.beforeScreenshotId)
+      : undefined;
+
   // 1. Exact match via explicit screenshotId on the event
   const explicitId = step.event.screenshotId;
   if (explicitId) {
     const byId = screenshots.find((s) => s.meta.id === explicitId);
-    if (byId) return { screenshot: byId, exact: true };
+    if (byId) return { screenshot: byId, beforeScreenshot, exact: true };
   }
 
-  // 2. Exact match via eventId recorded on the screenshot metadata
-  const byEvent = screenshots.find((s) => s.meta.eventId === step.event.id);
-  if (byEvent) return { screenshot: byEvent, exact: true };
+  // 2. Exact match via eventId recorded on the screenshot metadata (prefer non-before frame)
+  const byEvent = screenshots.find(
+    (s) => s.meta.eventId === step.event.id && s.meta.trigger !== 'click_before',
+  );
+  if (byEvent) return { screenshot: byEvent, beforeScreenshot, exact: true };
 
   // 3. Nearest preceding screenshot by timestamp (within a small forward tolerance of 250ms)
   let best: LoadedScreenshot | null = null;
@@ -69,10 +76,10 @@ export function findScreenshotForStep(
   }
 
   if (best) {
-    return { screenshot: best, exact: false };
+    return { screenshot: best, beforeScreenshot, exact: false };
   }
 
-  return { screenshot: screenshots[0]!, exact: false };
+  return { screenshot: screenshots[0]!, beforeScreenshot, exact: false };
 }
 
 export function findScreenshotForTimestamp(

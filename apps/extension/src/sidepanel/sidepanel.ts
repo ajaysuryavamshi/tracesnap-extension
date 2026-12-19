@@ -36,6 +36,10 @@ const elCountScreenshots = $<HTMLSpanElement>('count-screenshots');
 const elCapWarning = $<HTMLParagraphElement>('cap-warning');
 
 const toggleRedaction = $<HTMLInputElement>('toggle-redaction');
+const toggleAutoCapture = $<HTMLInputElement>('toggle-auto-capture');
+const toggleBeforeAfter = $<HTMLInputElement>('toggle-before-after');
+const rowBeforeAfter = $<HTMLDivElement>('row-before-after');
+const elAutoShotCount = $<HTMLSpanElement>('auto-shot-count');
 const btnModeStandard = $<HTMLButtonElement>('mode-standard');
 const btnModeDeep = $<HTMLButtonElement>('mode-deep');
 const noteStandard = $<HTMLParagraphElement>('mode-standard-note');
@@ -149,8 +153,14 @@ function renderState(state: ActiveSessionState): void {
   elCountConsole.textContent = String(con);
   elCountErrors.textContent = String(errors);
   elCountScreenshots.textContent = String(screenshots);
+  elAutoShotCount.textContent = `${screenshots} ${screenshots === 1 ? 'shot' : 'shots'}`;
   elCountTotal.textContent = `${actions + network + con + screenshots} total`;
   elCapWarning.hidden = !state.screenshotCapReached;
+
+  toggleAutoCapture.checked = state.autoCaptureScreenshots;
+  toggleBeforeAfter.checked = state.captureBeforeAfter;
+  toggleBeforeAfter.disabled = !state.autoCaptureScreenshots;
+  rowBeforeAfter.classList.toggle('disabled', !state.autoCaptureScreenshots);
 
   toggleRedaction.checked = state.redactionEnabled;
   const isDeep = state.captureMode === 'deep';
@@ -365,6 +375,22 @@ toggleRedaction.addEventListener('change', async () => {
   const resp = await sendMessage({
     type: 'SET_REDACTION',
     enabled: toggleRedaction.checked,
+  });
+  renderState(resp.state);
+});
+
+toggleAutoCapture.addEventListener('change', async () => {
+  const resp = await sendMessage({
+    type: 'SET_AUTO_CAPTURE',
+    enabled: toggleAutoCapture.checked,
+  });
+  renderState(resp.state);
+});
+
+toggleBeforeAfter.addEventListener('change', async () => {
+  const resp = await sendMessage({
+    type: 'SET_BEFORE_AFTER',
+    enabled: toggleBeforeAfter.checked,
   });
   renderState(resp.state);
 });

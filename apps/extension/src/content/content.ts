@@ -1,9 +1,17 @@
-import { redactInputValue } from '@tracesnap/trace-schema';
-import { PAGE_EVENT_MARKER } from '../shared/constants';
+import {
+  redactInputValue,
+  type BoundingBox,
+} from '@tracesnap/trace-schema';
+import {
+  BLUR_DEBOUNCE_MS,
+  PAGE_EVENT_MARKER,
+  PAGE_ROUTE_MARKER,
+} from '../shared/constants';
 import type {
   BroadcastMessage,
   ContentActionPayload,
   ContentConsolePayload,
+  ContentNavigationPayload,
   ContentStatusResponse,
   RuntimeMessage,
 } from '../shared/messages';
@@ -15,6 +23,16 @@ declare global {
   }
 }
 
+const TEXT_INPUT_TYPES = new Set([
+  'text',
+  'search',
+  'email',
+  'url',
+  'tel',
+  'number',
+  'password',
+]);
+
 (() => {
   if (window.__TRACESNAP_CONTENT_INSTALLED__) return;
   window.__TRACESNAP_CONTENT_INSTALLED__ = true;
@@ -22,8 +40,8 @@ declare global {
   let recording = false;
   let redactionEnabled = true;
 
-  const inputTimers = new WeakMap<Element, number>();
-  const lastInputValues = new WeakMap<Element, string>();
+  const blurTimers = new WeakMap<Element, number>();
+  const lastBlurValues = new WeakMap<Element, string>();
 
   function safeSendMessage(message: RuntimeMessage): void {
     try {
@@ -35,6 +53,30 @@ declare global {
       }
     } catch {
       // Extension context invalidated
+    }
+  }
+
+  function getBoundingBox(el: Element): BoundingBox | undefined {
+    try {
+      const rect = el.getBoundingClientRect();
+      if (
+        !Number.isFinite(rect.x) ||
+        !Number.isFinite(rect.y) ||
+        !Number.isFinite(rect.width) ||
+        !Number.isFinite(rect.height)
+      ) {
+        return undefined;
+      }
+      return {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.max(0, Math.round(rect.width)),
+        height: Math.max(0, Math.round(rect.height)),
+        viewportWidth: window.innerWidth || undefined,
+        viewportHeight: window.innerHeight || undefined,
+      };
+    } catch {
+      return undefined;
     }
   }
 
@@ -92,14 +134,28 @@ declare global {
     return interactive ?? target;
   }
 
+  function isTextLikeInput(
+    el: Element,
+  ): el is HTMLInputElement | HTMLTextAreaElement {
+    if (el instanceof HTMLTextAreaElement) return true;
+    if (el instanceof HTMLInputElement) {
+      return TEXT_INPUT_TYPES.has((el.type || 'text').toLowerCase());
+    }
+    return false;
+  }
+
   function extractRedactedValue(
     el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
   ): { value: string; redacted: boolean } {
-    if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+    if (
+      el instanceof HTMLInputElement &&
+      (el.type === 'checkbox' || el.type === 'radio')
+    ) {
       return { value: el.checked ? 'checked' : 'unchecked', redacted: false };
     }
     const rawValue = el.value ?? '';
-    const inputType = el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase();
+    const inputType =
+      el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase();
     return redactInputValue(
       rawValue,
       {
@@ -119,72 +175,23 @@ declare global {
     const target = findInteractiveTarget(event.target);
     if (!target) return;
 
-    const selector = buildSelectorInfo(target);
     sendAction({
       type: 'click',
       timestamp: Date.now(),
       url: location.href,
       pageTitle: document.title || undefined,
-      selector,
+      selector: buildSelectorInfo(target),
       coordinates: {
         x: Math.round(event.clientX),
         y: Math.round(event.clientY),
         pageX: Math.round(event.pageX),
         pageY: Math.round(event.pageY),
       },
+      boundingBox: getBoundingBox(target),
       meta: {
         button: event.button,
       },
     });
-  }
-
-  function emitInputChange(
-    el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
-    type: 'input' | 'change',
-  ): void {
-    if (!recording) return;
-    const { value, redacted } = extractRedactedValue(el);
-    const cacheKey = `${redacted ? 'R' : 'P'}:${value}`;
-    if (type === 'input' && lastInputValues.get(el) === cacheKey) {
-      return;
-    }
-    lastInputValues.set(el, cacheKey);
-
-    sendAction({
-      type,
-      timestamp: Date.now(),
-      url: location.href,
-      pageTitle: document.title || undefined,
-      selector: buildSelectorInfo(el),
-      value: value.length > 500 ? `${value.slice(0, 500)}…` : value,
-      redacted,
-    });
-  }
-
-  function handleInput(event: Event): void {
-    if (!recording) return;
-    const target = event.target;
-    if (
-      !(
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement
-      )
-    ) {
-      return;
-    }
-
-    // Immediate capture for password (masked) isn't urgent; debounce normal typing
-    const existingTimer = inputTimers.get(target);
-    if (existingTimer !== undefined) {
-      window.clearTimeout(existingTimer);
-    }
-
-    const timerId = window.setTimeout(() => {
-      inputTimers.delete(target);
-      emitInputChange(target, 'input');
-    }, 300);
-
-    inputTimers.set(target, timerId);
   }
 
   function handleChange(event: Event): void {
@@ -200,13 +207,82 @@ declare global {
       return;
     }
 
-    const pending = inputTimers.get(target);
-    if (pending !== undefined) {
-      window.clearTimeout(pending);
-      inputTimers.delete(target);
+    // For dropdowns, checkboxes, and radio buttons emit immediately with boundingBox.
+    // Text/search inputs are handled by debounced blur below (and still emit change if non-empty select).
+    const isDiscreteControl =
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLInputElement &&
+        (target.type === 'checkbox' ||
+          target.type === 'radio' ||
+          target.type === 'date' ||
+          target.type === 'file'));
+
+    if (!isDiscreteControl) {
+      return;
     }
 
-    emitInputChange(target, 'change');
+    const { value, redacted } = extractRedactedValue(target);
+    sendAction({
+      type: 'change',
+      timestamp: Date.now(),
+      url: location.href,
+      pageTitle: document.title || undefined,
+      selector: buildSelectorInfo(target),
+      boundingBox: getBoundingBox(target),
+      value: redacted
+        ? undefined
+        : value.length > 500
+          ? `${value.slice(0, 500)}…`
+          : value,
+      redacted,
+    });
+  }
+
+  function handleBlur(event: FocusEvent): void {
+    if (!recording) return;
+    const target = event.target;
+    if (!(target instanceof Element) || !isTextLikeInput(target)) {
+      return;
+    }
+
+    const existingTimer = blurTimers.get(target);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
+
+    const capturedAt = Date.now();
+    const timerId = window.setTimeout(() => {
+      blurTimers.delete(target);
+      if (!recording) return;
+
+      const { value, redacted } = extractRedactedValue(target);
+      if (!redacted && !value.trim()) {
+        return;
+      }
+      const cacheKey = redacted ? 'REDACTED' : value;
+      if (lastBlurValues.get(target) === cacheKey) {
+        return;
+      }
+      lastBlurValues.set(target, cacheKey);
+
+      sendAction({
+        type: 'blur',
+        timestamp: capturedAt,
+        url: location.href,
+        pageTitle: document.title || undefined,
+        selector: buildSelectorInfo(target),
+        boundingBox: getBoundingBox(target),
+        // Skip values entirely for password or sensitive fields
+        value: redacted
+          ? undefined
+          : value.length > 500
+            ? `${value.slice(0, 500)}…`
+            : value,
+        redacted,
+      });
+    }, BLUR_DEBOUNCE_MS);
+
+    blurTimers.set(target, timerId);
   }
 
   function handleSubmit(event: SubmitEvent): void {
@@ -220,6 +296,7 @@ declare global {
       url: location.href,
       pageTitle: document.title || undefined,
       selector: buildSelectorInfo(form),
+      boundingBox: getBoundingBox(form),
       meta: {
         method: (form.method || 'GET').toUpperCase(),
         action: form.action || location.href,
@@ -232,20 +309,29 @@ declare global {
     if (!event.data || typeof event.data !== 'object') return;
     const data = event.data as {
       __tracesnap?: string;
-      payload?: ContentConsolePayload;
+      payload?: ContentConsolePayload | ContentNavigationPayload;
     };
-    if (data.__tracesnap !== PAGE_EVENT_MARKER || !data.payload) return;
-    if (!recording) return;
+    if (!data.payload || !recording) return;
 
-    safeSendMessage({
-      type: 'CONTENT_CONSOLE',
-      payload: data.payload,
-    });
+    if (data.__tracesnap === PAGE_EVENT_MARKER) {
+      safeSendMessage({
+        type: 'CONTENT_CONSOLE',
+        payload: data.payload as ContentConsolePayload,
+      });
+      return;
+    }
+
+    if (data.__tracesnap === PAGE_ROUTE_MARKER) {
+      safeSendMessage({
+        type: 'CONTENT_NAVIGATION',
+        payload: data.payload as ContentNavigationPayload,
+      });
+    }
   }
 
   document.addEventListener('click', handleClick, true);
-  document.addEventListener('input', handleInput, true);
   document.addEventListener('change', handleChange, true);
+  document.addEventListener('blur', handleBlur, true);
   document.addEventListener('submit', handleSubmit, true);
   window.addEventListener('message', handleWindowMessage);
 

@@ -216,6 +216,14 @@ export function createDemoTrace(): LoadedTrace {
       url: 'https://shop.acme.example/checkout',
       pageTitle: 'Checkout | Acme Store',
       coordinates: { x: 250, y: 444, pageX: 250, pageY: 444 },
+      boundingBox: {
+        x: 130,
+        y: 416,
+        width: 240,
+        height: 56,
+        viewportWidth: 1280,
+        viewportHeight: 720,
+      },
       screenshotId: 'shot-0002-demo',
       selector: {
         primary: '[data-testid="place-order-btn"]',

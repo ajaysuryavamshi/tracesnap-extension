@@ -144,6 +144,19 @@ export function MetadataTab({
                     mono
                   />
                 )}
+                {selectedStep.event.boundingBox && (
+                  <Row
+                    label="Bounding Box"
+                    value={`x:${selectedStep.event.boundingBox.x}, y:${selectedStep.event.boundingBox.y}, ${selectedStep.event.boundingBox.width}×${selectedStep.event.boundingBox.height}`}
+                    mono
+                  />
+                )}
+                {selectedStep.event.screenshotWarning && (
+                  <Row
+                    label="Shot Warning"
+                    value={selectedStep.event.screenshotWarning}
+                  />
+                )}
               </>
             ) : (
               <>

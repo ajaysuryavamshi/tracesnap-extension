@@ -14,12 +14,16 @@ import {
   type Viewport,
 } from '@tracesnap/trace-schema';
 import {
+  SCREENSHOT_CLICK_SETTLE_MS,
+  SPA_NAV_DEDUPE_MS,
   STORAGE_KEY_PREFERENCES,
   STORAGE_KEY_SESSION_STATE,
 } from '../shared/constants';
 import {
   getSessionManifest,
   getSessionNetwork,
+  patchActionEvent,
+  patchConsoleEvent,
   saveActionEvent,
   saveConsoleEvent,
   saveNetworkEvent,
@@ -31,6 +35,7 @@ import {
   type BroadcastMessage,
   type ContentActionPayload,
   type ContentConsolePayload,
+  type ContentNavigationPayload,
   type ContentStatusResponse,
   type ExtensionPreferences,
   type RuntimeMessage,
@@ -59,10 +64,14 @@ interface InFlightNetwork {
 const DEFAULT_PREFS: ExtensionPreferences = {
   redactionEnabled: true,
   captureMode: 'standard',
+  autoCaptureScreenshots: true,
+  captureBeforeAfter: false,
 };
 
 let prefs: ExtensionPreferences = { ...DEFAULT_PREFS };
 let state: ActiveSessionState = createIdleSessionState(DEFAULT_PREFS);
+let lastSpaNavKey = '';
+let lastSpaNavAt = 0;
 let screenshotsMeta: ScreenshotMeta[] = [];
 let sessionViewport: Viewport | undefined;
 let sessionUserAgent: string | undefined;
@@ -195,28 +204,49 @@ function notifyStateChange(immediatePersist = false): void {
   broadcastState();
 }
 
-const capturer = new ScreenshotCapturer(
-  (meta) => {
+const capturer = new ScreenshotCapturer({
+  getCurrentCount: () => screenshotsMeta.length,
+  isSessionActive: (sessionId) =>
+    state.status === 'recording' && state.sessionId === sessionId,
+  onCaptured: (meta, req) => {
     if (!state.sessionId) return;
     screenshotsMeta.push(meta);
     state.counts.screenshots = screenshotsMeta.length;
     if (state.lastError?.startsWith('Screenshot capture failed:')) {
       state.lastError = undefined;
     }
+
+    // Link screenshot directly onto its originating ActionEvent or ConsoleEvent
+    if (req.eventId && req.eventKind === 'action') {
+      const patch =
+        req.slot === 'before'
+          ? { beforeScreenshotId: meta.id }
+          : { screenshotId: meta.id };
+      trackWrite(patchActionEvent(req.eventId, patch));
+    } else if (req.eventId && req.eventKind === 'console') {
+      trackWrite(patchConsoleEvent(req.eventId, { screenshotId: meta.id }));
+    }
+
     notifyStateChange(true);
   },
-  () => {
+  onFailed: (req, message, showToast) => {
+    if (req.eventId && req.eventKind === 'action') {
+      trackWrite(patchActionEvent(req.eventId, { screenshotWarning: message }));
+    } else if (req.eventId && req.eventKind === 'console') {
+      trackWrite(patchConsoleEvent(req.eventId, { screenshotWarning: message }));
+    }
+    if (showToast) {
+      state.lastError = `Screenshot capture failed: ${message}`;
+      notifyStateChange(true);
+    }
+  },
+  onCapReached: () => {
     if (!state.screenshotCapReached) {
       state.screenshotCapReached = true;
       notifyStateChange(true);
     }
   },
-  (sessionId) => state.status === 'recording' && state.sessionId === sessionId,
-  (message) => {
-    state.lastError = message;
-    notifyStateChange(true);
-  },
-);
+});
 
 async function attachBodyToNetworkEvent(
   _cdpRequestId: string,
@@ -292,6 +322,11 @@ async function ensureInitialized(): Promise<void> {
             ? rawPrefs.redactionEnabled
             : true,
         captureMode: rawPrefs?.captureMode === 'deep' ? 'deep' : 'standard',
+        autoCaptureScreenshots:
+          typeof rawPrefs?.autoCaptureScreenshots === 'boolean'
+            ? rawPrefs.autoCaptureScreenshots
+            : true,
+        captureBeforeAfter: Boolean(rawPrefs?.captureBeforeAfter),
       };
 
       const storedState = await chrome.storage.session.get(
@@ -427,6 +462,15 @@ function recordNavigationAction(
     ? redactUrl(fromUrl, { enabled: state.redactionEnabled })
     : undefined;
 
+  if (type === 'spa_navigation') {
+    const now = Date.now();
+    if (lastSpaNavKey === cleanUrl && now - lastSpaNavAt < SPA_NAV_DEDUPE_MS) {
+      return;
+    }
+    lastSpaNavKey = cleanUrl;
+    lastSpaNavAt = now;
+  }
+
   state.finalUrl = url;
 
   const actionId = `act-${crypto.randomUUID().slice(0, 12)}`;
@@ -448,17 +492,18 @@ function recordNavigationAction(
   trackWrite(saveActionEvent(event));
   notifyStateChange();
 
-  if (state.windowId !== null) {
-    capturer.schedule({
+  if (state.autoCaptureScreenshots && state.windowId !== null) {
+    capturer.enqueue({
       sessionId: state.sessionId,
       windowId: state.windowId,
       tabId: state.tabId ?? undefined,
       trigger: 'navigation',
       relativeMs: event.relativeMs,
       eventId: actionId,
+      eventKind: 'action',
+      slot: 'after',
       url: cleanUrl,
-      currentCount: screenshotsMeta.length,
-      priority: 'high',
+      settleMs: 120,
     });
   }
 }
@@ -491,6 +536,9 @@ async function handleStartSession(title?: string): Promise<StateResponse> {
     .replace(/[:.]/g, '-')}-${crypto.randomUUID().slice(0, 6)}`;
   const url = tab.url ?? '';
 
+  lastSpaNavKey = '';
+  lastSpaNavAt = 0;
+
   state = {
     status: 'recording',
     sessionId,
@@ -508,6 +556,8 @@ async function handleStartSession(title?: string): Promise<StateResponse> {
     finalUrl: url,
     captureMode: prefs.captureMode,
     redactionEnabled: prefs.redactionEnabled,
+    autoCaptureScreenshots: prefs.autoCaptureScreenshots,
+    captureBeforeAfter: prefs.captureBeforeAfter,
     debuggerAttached: false,
     screenshotCapReached: false,
     counts: {
@@ -535,16 +585,15 @@ async function handleStartSession(title?: string): Promise<StateResponse> {
 
   notifyStateChange(true);
 
-  if (isHttpUrl(url)) {
-    capturer.schedule({
+  if (state.autoCaptureScreenshots && isHttpUrl(url)) {
+    capturer.enqueue({
       sessionId,
       windowId: tab.windowId,
       tabId: tab.id,
       trigger: 'session_start',
       relativeMs: 0,
       url: redactUrl(url, { enabled: state.redactionEnabled }),
-      currentCount: 0,
-      priority: 'high',
+      settleMs: 0,
     });
   }
 
@@ -651,6 +700,43 @@ async function handleSetCaptureMode(mode: CaptureMode): Promise<StateResponse> {
   return { ok: true, state };
 }
 
+async function handleSetAutoCapture(enabled: boolean): Promise<StateResponse> {
+  await ensureInitialized();
+  prefs.autoCaptureScreenshots = enabled;
+  state.autoCaptureScreenshots = enabled;
+  await chrome.storage.local.set({ [STORAGE_KEY_PREFERENCES]: prefs });
+  notifyStateChange(true);
+  return { ok: true, state };
+}
+
+async function handleSetBeforeAfter(enabled: boolean): Promise<StateResponse> {
+  await ensureInitialized();
+  prefs.captureBeforeAfter = enabled;
+  state.captureBeforeAfter = enabled;
+  await chrome.storage.local.set({ [STORAGE_KEY_PREFERENCES]: prefs });
+  notifyStateChange(true);
+  return { ok: true, state };
+}
+
+function handleContentNavigation(
+  payload: ContentNavigationPayload,
+  sender: chrome.runtime.MessageSender,
+): void {
+  if (
+    state.status !== 'recording' ||
+    !state.sessionId ||
+    sender.tab?.id !== state.tabId
+  ) {
+    return;
+  }
+  recordNavigationAction(
+    'spa_navigation',
+    payload.toUrl,
+    payload.navigationType,
+    payload.timestamp,
+  );
+}
+
 function handleContentAction(
   payload: ContentActionPayload,
   sender: chrome.runtime.MessageSender,
@@ -684,6 +770,7 @@ function handleContentAction(
         : payload.value,
     redacted: payload.redacted ?? false,
     coordinates: payload.coordinates,
+    boundingBox: payload.boundingBox,
     meta: payload.meta,
   };
 
@@ -692,21 +779,54 @@ function handleContentAction(
   trackWrite(saveActionEvent(event));
   notifyStateChange();
 
-  if (
-    (payload.type === 'click' || payload.type === 'submit') &&
-    state.windowId !== null
-  ) {
-    capturer.schedule({
-      sessionId: state.sessionId,
-      windowId: state.windowId,
-      tabId: state.tabId ?? undefined,
-      trigger: payload.type,
-      relativeMs,
-      eventId: actionId,
-      url: cleanUrl,
-      currentCount: screenshotsMeta.length,
-      priority: payload.type === 'submit' ? 'high' : 'normal',
-    });
+  if (state.autoCaptureScreenshots && state.windowId !== null) {
+    if (payload.type === 'click') {
+      if (state.captureBeforeAfter) {
+        capturer.enqueue({
+          sessionId: state.sessionId,
+          windowId: state.windowId,
+          tabId: state.tabId ?? undefined,
+          trigger: 'click_before',
+          relativeMs,
+          eventId: actionId,
+          eventKind: 'action',
+          slot: 'before',
+          url: cleanUrl,
+          settleMs: 0,
+          front: true,
+        });
+      }
+      capturer.enqueue({
+        sessionId: state.sessionId,
+        windowId: state.windowId,
+        tabId: state.tabId ?? undefined,
+        trigger: 'click',
+        relativeMs,
+        eventId: actionId,
+        eventKind: 'action',
+        slot: 'after',
+        url: cleanUrl,
+        settleMs: SCREENSHOT_CLICK_SETTLE_MS,
+      });
+    } else if (
+      payload.type === 'submit' ||
+      payload.type === 'change' ||
+      payload.type === 'blur' ||
+      payload.type === 'input'
+    ) {
+      capturer.enqueue({
+        sessionId: state.sessionId,
+        windowId: state.windowId,
+        tabId: state.tabId ?? undefined,
+        trigger: payload.type,
+        relativeMs,
+        eventId: actionId,
+        eventKind: 'action',
+        slot: 'after',
+        url: cleanUrl,
+        settleMs: 120,
+      });
+    }
   }
 }
 
@@ -763,17 +883,18 @@ function handleContentConsole(
   trackWrite(saveConsoleEvent(event));
   notifyStateChange();
 
-  if (isError && state.windowId !== null) {
-    capturer.schedule({
+  if (isError && state.autoCaptureScreenshots && state.windowId !== null) {
+    capturer.enqueue({
       sessionId: state.sessionId,
       windowId: state.windowId,
       tabId: state.tabId ?? undefined,
       trigger: 'error',
       relativeMs,
       eventId,
+      eventKind: 'console',
+      slot: 'after',
       url: cleanUrl,
-      currentCount: screenshotsMeta.length,
-      priority: 'high',
+      settleMs: 0,
     });
   }
 }
@@ -838,6 +959,14 @@ chrome.runtime.onMessage.addListener(
         handleSetCaptureMode(message.mode).then(sendResponse);
         return true;
       }
+      case 'SET_AUTO_CAPTURE': {
+        handleSetAutoCapture(message.enabled).then(sendResponse);
+        return true;
+      }
+      case 'SET_BEFORE_AFTER': {
+        handleSetBeforeAfter(message.enabled).then(sendResponse);
+        return true;
+      }
       case 'CAPTURE_MANUAL_SCREENSHOT': {
         (async () => {
           await ensureInitialized();
@@ -858,8 +987,7 @@ chrome.runtime.onMessage.addListener(
             url: redactUrl(state.finalUrl || state.initialUrl, {
               enabled: state.redactionEnabled,
             }),
-            currentCount: screenshotsMeta.length,
-            priority: 'high',
+            front: true,
           });
           if (!outcome.meta) {
             sendResponse({
@@ -887,6 +1015,12 @@ chrome.runtime.onMessage.addListener(
       }
       case 'CONTENT_ACTION': {
         ensureInitialized().then(() => handleContentAction(message.payload, sender));
+        return false;
+      }
+      case 'CONTENT_NAVIGATION': {
+        ensureInitialized().then(() =>
+          handleContentNavigation(message.payload, sender),
+        );
         return false;
       }
       case 'CONTENT_CONSOLE': {
@@ -947,15 +1081,15 @@ chrome.webNavigation.onCompleted.addListener((details) => {
     ) {
       return;
     }
-    capturer.schedule({
+    if (!state.autoCaptureScreenshots) return;
+    capturer.enqueue({
       sessionId: state.sessionId,
       windowId: state.windowId,
       tabId: state.tabId ?? undefined,
       trigger: 'navigation',
       relativeMs: getRelativeMs(Date.now()),
       url: redactUrl(details.url, { enabled: state.redactionEnabled }),
-      currentCount: screenshotsMeta.length,
-      priority: 'high',
+      settleMs: 120,
     });
   });
 });

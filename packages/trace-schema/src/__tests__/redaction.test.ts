@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ActionEventSchema,
   REDACTED_VALUE,
   SessionManifestSchema,
   TRACE_SCHEMA_VERSION,
@@ -221,5 +222,59 @@ describe('SessionManifestSchema', () => {
       screenshots: [],
     });
     expect(manifest.sessionId).toBe('sess-1');
+  });
+});
+
+describe('ActionEventSchema backward compatibility', () => {
+  it('accepts legacy actions without boundingBox or screenshotId', () => {
+    const legacy = ActionEventSchema.parse({
+      id: 'act-old',
+      sessionId: 'sess-old',
+      kind: 'action',
+      type: 'click',
+      timestamp: 1700000001000,
+      relativeMs: 100,
+      url: 'https://example.com',
+    });
+    expect(legacy.boundingBox).toBeUndefined();
+    expect(legacy.screenshotId).toBeUndefined();
+    expect(legacy.beforeScreenshotId).toBeUndefined();
+  });
+
+  it('validates blur actions and click boundingBox / screenshotWarning metadata', () => {
+    const click = ActionEventSchema.parse({
+      id: 'act-click',
+      sessionId: 'sess-new',
+      kind: 'action',
+      type: 'click',
+      timestamp: 1700000002000,
+      relativeMs: 200,
+      url: 'https://example.com/checkout',
+      boundingBox: {
+        x: 100,
+        y: 220,
+        width: 180,
+        height: 44,
+        viewportWidth: 1280,
+        viewportHeight: 720,
+      },
+      beforeScreenshotId: 'shot-before',
+      screenshotId: 'shot-after',
+      screenshotWarning: undefined,
+    });
+    expect(click.boundingBox?.width).toBe(180);
+
+    const blur = ActionEventSchema.parse({
+      id: 'act-blur',
+      sessionId: 'sess-new',
+      kind: 'action',
+      type: 'blur',
+      timestamp: 1700000003000,
+      relativeMs: 300,
+      url: 'https://example.com/checkout',
+      screenshotWarning: 'Tab was not active.',
+    });
+    expect(blur.type).toBe('blur');
+    expect(blur.screenshotWarning).toBe('Tab was not active.');
   });
 });

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   Crosshair,
   Maximize2,
@@ -28,32 +29,80 @@ export function ScreenshotPane({
 }: ScreenshotPaneProps) {
   const [zoomed, setZoomed] = useState(false);
   const [showReticle, setShowReticle] = useState(true);
+  const [viewMode, setViewMode] = useState<'after' | 'before'>('after');
 
-  const displayed = manualScreenshot ?? activeMatch?.screenshot ?? null;
+  const hasBefore = !manualScreenshot && Boolean(activeMatch?.beforeScreenshot);
+
+  // Reset to "after" frame when switching steps
+  useEffect(() => {
+    setViewMode('after');
+  }, [selectedStep?.id]);
+
+  const displayed =
+    manualScreenshot ??
+    (viewMode === 'before' && activeMatch?.beforeScreenshot
+      ? activeMatch.beforeScreenshot
+      : activeMatch?.screenshot) ??
+    null;
+
   const isManualOverride = Boolean(manualScreenshot);
   const isExact = !isManualOverride && Boolean(activeMatch?.exact);
+  const screenshotWarning = !isManualOverride
+    ? selectedStep?.event.screenshotWarning
+    : undefined;
 
-  const clickCoords =
+  const clickAction =
     !isManualOverride &&
     selectedStep?.kind === 'action' &&
-    selectedStep.event.type === 'click' &&
-    selectedStep.event.coordinates &&
-    viewport &&
-    viewport.width > 0 &&
-    viewport.height > 0
+    selectedStep.event.type === 'click'
+      ? selectedStep.event
+      : null;
+
+  const refViewportW =
+    clickAction?.boundingBox?.viewportWidth ?? viewport?.width ?? 0;
+  const refViewportH =
+    clickAction?.boundingBox?.viewportHeight ?? viewport?.height ?? 0;
+
+  const boundingBoxOverlay =
+    clickAction?.boundingBox && refViewportW > 0 && refViewportH > 0
       ? {
           leftPct: Math.min(
             100,
-            Math.max(0, (selectedStep.event.coordinates.x / viewport.width) * 100),
+            Math.max(0, (clickAction.boundingBox.x / refViewportW) * 100),
           ),
           topPct: Math.min(
             100,
-            Math.max(0, (selectedStep.event.coordinates.y / viewport.height) * 100),
+            Math.max(0, (clickAction.boundingBox.y / refViewportH) * 100),
           ),
-          x: selectedStep.event.coordinates.x,
-          y: selectedStep.event.coordinates.y,
+          widthPct: Math.min(
+            100,
+            Math.max(1, (clickAction.boundingBox.width / refViewportW) * 100),
+          ),
+          heightPct: Math.min(
+            100,
+            Math.max(1, (clickAction.boundingBox.height / refViewportH) * 100),
+          ),
+          label: `${clickAction.boundingBox.width}×${clickAction.boundingBox.height}`,
         }
       : null;
+
+  const clickCoords =
+    clickAction?.coordinates && refViewportW > 0 && refViewportH > 0
+      ? {
+          leftPct: Math.min(
+            100,
+            Math.max(0, (clickAction.coordinates.x / refViewportW) * 100),
+          ),
+          topPct: Math.min(
+            100,
+            Math.max(0, (clickAction.coordinates.y / refViewportH) * 100),
+          ),
+          x: clickAction.coordinates.x,
+          y: clickAction.coordinates.y,
+        }
+      : null;
+
+  const hasOverlay = Boolean(boundingBoxOverlay || clickCoords);
 
   return (
     <section className="flex flex-col h-full min-h-0 bg-slate-950">
@@ -77,7 +126,9 @@ export function ScreenshotPane({
                 }`}
               >
                 {isExact
-                  ? 'Exact frame'
+                  ? viewMode === 'before'
+                    ? 'Before click'
+                    : 'Exact frame'
                   : isManualOverride
                     ? 'Filmstrip'
                     : 'Nearest frame'}
@@ -86,9 +137,46 @@ export function ScreenshotPane({
           ) : (
             <span className="text-xs text-slate-500">No screenshot captured</span>
           )}
+
+          {screenshotWarning && (
+            <span
+              title={screenshotWarning}
+              className="hidden sm:inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/60 px-2 py-0.5 text-[10px] font-medium text-amber-200 shrink-0 max-w-[200px] truncate"
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+              Capture warning
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {hasBefore && (
+            <div className="inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5 mr-1">
+              <button
+                type="button"
+                onClick={() => setViewMode('before')}
+                className={`rounded px-2 py-0.5 text-[10px] font-semibold transition ${
+                  viewMode === 'before'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Before
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('after')}
+                className={`rounded px-2 py-0.5 text-[10px] font-semibold transition ${
+                  viewMode === 'after'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                After
+              </button>
+            </div>
+          )}
+
           {displayed && (
             <span className="hidden xl:inline text-[10.5px] text-slate-500 font-mono mr-1">
               {displayed.meta.width && displayed.meta.height
@@ -97,11 +185,11 @@ export function ScreenshotPane({
               {formatBytes(displayed.meta.byteSize)}
             </span>
           )}
-          {clickCoords && (
+          {hasOverlay && (
             <button
               type="button"
               onClick={() => setShowReticle((v) => !v)}
-              title="Toggle click coordinate marker"
+              title="Toggle click bounding box & coordinate overlay"
               className={`rounded-md p-1.5 border text-xs transition ${
                 showReticle
                   ? 'border-sky-500/40 bg-sky-950/60 text-sky-300'
@@ -148,6 +236,20 @@ export function ScreenshotPane({
                   : 'block max-w-full max-h-[calc(100vh-14rem)] object-contain'
               }
             />
+
+            {showReticle && boundingBoxOverlay && (
+              <div
+                style={{
+                  left: `${boundingBoxOverlay.leftPct}%`,
+                  top: `${boundingBoxOverlay.topPct}%`,
+                  width: `${boundingBoxOverlay.widthPct}%`,
+                  height: `${boundingBoxOverlay.heightPct}%`,
+                }}
+                title={`Target element (${boundingBoxOverlay.label})`}
+                className="pointer-events-none absolute rounded-md border-2 border-sky-400/90 bg-sky-400/10 shadow-[0_0_0_2px_rgba(56,189,248,0.2)]"
+              />
+            )}
+
             {showReticle && clickCoords && (
               <div
                 style={{
@@ -157,7 +259,7 @@ export function ScreenshotPane({
                 title={`Click at (${clickCoords.x}, ${clickCoords.y})`}
                 className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
               >
-                <span className="block h-8 w-8 rounded-full border-2 border-rose-400 bg-rose-500/20 shadow-[0_0_0_4px_rgba(244,63,94,0.2)]" />
+                <span className="block h-7 w-7 rounded-full border-2 border-rose-400 bg-rose-500/20 shadow-[0_0_0_4px_rgba(244,63,94,0.22)]" />
                 <span className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-rose-400" />
               </div>
             )}

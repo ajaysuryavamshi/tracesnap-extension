@@ -63,9 +63,9 @@
             class="btn btn-ghost"
             type="button"
             disabled
-            title="Capture an immediate WebP screenshot"
+            title="Manual fallback: capture an immediate WebP screenshot"
           >
-            Snap Screen
+            Capture Snapshot
           </button>
           <button
             id="btn-export"
@@ -122,6 +122,37 @@
         <div class="section-head">
           <span class="section-title">Capture Settings</span>
         </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name-row">
+              <span class="setting-name">Auto-capture screenshots on actions</span>
+              <span id="auto-shot-count" class="mini-pill">0 shots</span>
+            </div>
+            <div class="setting-desc">
+              Automatically captures WebP (0.7) via a rate-limited FIFO queue on clicks, submits, changes, blurs, routes &amp; errors.
+            </div>
+          </div>
+          <label class="switch" aria-label="Toggle automatic screenshots on actions">
+            <input id="toggle-auto-capture" type="checkbox" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row setting-subrow" id="row-before-after">
+          <div>
+            <div class="setting-name">Before + After on clicks</div>
+            <div class="setting-desc">
+              Captures an extra frame before each click alongside the 250&nbsp;ms settled frame.
+            </div>
+          </div>
+          <label class="switch" aria-label="Toggle before and after click screenshots">
+            <input id="toggle-before-after" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
 
         <div class="setting-row">
           <div>

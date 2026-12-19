@@ -171,4 +171,64 @@ describe('timeline & screenshot matching', () => {
     expect(nearest?.exact).toBe(false);
     expect(nearest?.screenshot.meta.id).toBe('shot-0001');
   });
+
+  it('resolves beforeScreenshotId alongside after screenshot for click steps', () => {
+    const shots = [
+      {
+        meta: {
+          id: 'shot-before',
+          path: 'screenshots/shot-before.webp',
+          timestamp: 1000,
+          relativeMs: 100,
+          mimeType: 'image/webp',
+          byteSize: 100,
+          trigger: 'click_before' as const,
+          eventId: 'act-click',
+        },
+        url: 'blob:before',
+      },
+      {
+        meta: {
+          id: 'shot-after',
+          path: 'screenshots/shot-after.webp',
+          timestamp: 1250,
+          relativeMs: 350,
+          mimeType: 'image/webp',
+          byteSize: 120,
+          trigger: 'click' as const,
+          eventId: 'act-click',
+        },
+        url: 'blob:after',
+      },
+    ];
+    const steps = buildTimelineSteps(
+      [
+        {
+          id: 'act-click',
+          sessionId: 'sess',
+          kind: 'action',
+          type: 'click',
+          timestamp: 1000,
+          relativeMs: 100,
+          url: 'https://example.com',
+          beforeScreenshotId: 'shot-before',
+          screenshotId: 'shot-after',
+          boundingBox: {
+            x: 100,
+            y: 200,
+            width: 140,
+            height: 44,
+            viewportWidth: 1280,
+            viewportHeight: 720,
+          },
+        },
+      ],
+      [],
+    );
+
+    const match = findScreenshotForStep(steps[0]!, shots);
+    expect(match?.exact).toBe(true);
+    expect(match?.screenshot.meta.id).toBe('shot-after');
+    expect(match?.beforeScreenshot?.meta.id).toBe('shot-before');
+  });
 });

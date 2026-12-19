@@ -8,8 +8,12 @@ import {
   SCREENSHOT_MAX_WIDTH,
   SCREENSHOT_MIN_INTERVAL_MS,
   SCREENSHOT_QUALITY,
+  SCREENSHOT_QUEUE_MAX_SIZE,
 } from '../shared/constants';
 import { saveScreenshot } from '../shared/db';
+
+export type ScreenshotSlot = 'after' | 'before';
+export type CaptureEventKind = 'action' | 'console';
 
 export interface CaptureRequest {
   sessionId: string;
@@ -18,9 +22,13 @@ export interface CaptureRequest {
   trigger: ScreenshotTrigger;
   relativeMs: number;
   eventId?: string;
+  eventKind?: CaptureEventKind;
+  slot?: ScreenshotSlot;
   url?: string;
-  currentCount: number;
-  priority?: 'normal' | 'high';
+  /** Optional settle delay (e.g., 250ms after a click) before executing */
+  settleMs?: number;
+  /** Insert ahead of queued auto-captures (used for manual snapshots or before-click) */
+  front?: boolean;
 }
 
 export interface CaptureOutcome {
@@ -29,13 +37,26 @@ export interface CaptureOutcome {
   error?: string;
 }
 
-const HIGH_PRIORITY_TRIGGERS = new Set<ScreenshotTrigger>([
-  'session_start',
-  'navigation',
-  'error',
-  'submit',
-  'manual',
-]);
+interface QueuedCaptureJob {
+  req: CaptureRequest;
+  readyAt: number;
+  retriedQuota: boolean;
+}
+
+const RESTRICTED_SCHEMES = [
+  'chrome://',
+  'chrome-extension://',
+  'devtools://',
+  'edge://',
+  'about:',
+  'https://chrome.google.com/webstore',
+  'https://chromewebstore.google.com',
+];
+
+function isRestrictedUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  return RESTRICTED_SCHEMES.some((scheme) => url.startsWith(scheme));
+}
 
 function decodeDataUrl(dataUrl: string): {
   data: ArrayBuffer;
@@ -65,10 +86,9 @@ function extensionForMime(mimeType: string): string {
   return 'jpg';
 }
 
-async function dataUrlToImageBytes(
+async function dataUrlToWebpBytes(
   dataUrl: string,
 ): Promise<{ data: ArrayBuffer; mimeType: string; width: number; height: number }> {
-  // Decode directly from base64 (avoids fetch(data:) quirks inside MV3 service workers)
   const decoded = decodeDataUrl(dataUrl);
 
   if (
@@ -108,12 +128,12 @@ async function dataUrlToImageBytes(
     ctx.drawImage(bitmap, 0, 0, width, height);
 
     try {
-      const converted = await canvas.convertToBlob({
+      const webpBlob = await canvas.convertToBlob({
         type: 'image/webp',
         quality: SCREENSHOT_QUALITY,
       });
-      const actualMime = converted.type || 'image/webp';
-      const data = await converted.arrayBuffer();
+      const actualMime = webpBlob.type || 'image/webp';
+      const data = await webpBlob.arrayBuffer();
       if (data.byteLength > 0) {
         return { data, mimeType: actualMime, width, height };
       }
@@ -129,7 +149,7 @@ async function dataUrlToImageBytes(
           return { data, mimeType: actualMime, width, height };
         }
       } catch {
-        // Fall back to original decoded JPEG bytes
+        // Fall through to raw decoded bytes
       }
     }
 
@@ -152,110 +172,153 @@ async function dataUrlToImageBytes(
   }
 }
 
-async function resolveWindowId(req: CaptureRequest): Promise<number> {
-  if (req.tabId !== undefined) {
-    try {
-      const tab = await chrome.tabs.get(req.tabId);
-      if (tab.windowId !== undefined) {
-        return tab.windowId;
-      }
-    } catch {
-      // Fallback to recorded windowId
-    }
-  }
-  return req.windowId;
+export interface ScreenshotCapturerCallbacks {
+  getCurrentCount: () => number;
+  isSessionActive: (sessionId: string) => boolean;
+  onCaptured: (meta: ScreenshotMeta, req: CaptureRequest) => void;
+  onFailed: (req: CaptureRequest, message: string, showToast: boolean) => void;
+  onCapReached: () => void;
 }
 
 export class ScreenshotCapturer {
   private lastCaptureAt = 0;
   private inFlight = false;
-  private trailingTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingRequest: CaptureRequest | null = null;
+  private drainTimer: ReturnType<typeof setTimeout> | null = null;
+  private queue: QueuedCaptureJob[] = [];
   private pendingWrites: Set<Promise<void>> = new Set();
 
-  constructor(
-    private readonly onCaptured: (meta: ScreenshotMeta) => void,
-    private readonly onCapReached: () => void,
-    private readonly isSessionActive: (sessionId: string) => boolean,
-    private readonly onError?: (message: string) => void,
-  ) {}
+  constructor(private readonly callbacks: ScreenshotCapturerCallbacks) {}
+
+  get queuedCount(): number {
+    return this.queue.length;
+  }
 
   reset(): void {
     this.lastCaptureAt = 0;
-    this.pendingRequest = null;
-    if (this.trailingTimer !== null) {
-      clearTimeout(this.trailingTimer);
-      this.trailingTimer = null;
+    this.queue = [];
+    if (this.drainTimer !== null) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
     }
   }
 
   async flush(): Promise<void> {
-    if (this.trailingTimer !== null) {
-      clearTimeout(this.trailingTimer);
-      this.trailingTimer = null;
+    if (this.drainTimer !== null) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
     }
-    this.pendingRequest = null;
+    this.queue = [];
     if (this.pendingWrites.size > 0) {
       await Promise.allSettled(Array.from(this.pendingWrites));
     }
   }
 
-  schedule(req: CaptureRequest, delayOverrideMs?: number): void {
-    if (req.currentCount >= SCREENSHOT_MAX_PER_SESSION) {
-      this.onCapReached();
+  enqueue(req: CaptureRequest): void {
+    if (!this.callbacks.isSessionActive(req.sessionId)) {
       return;
     }
-
-    const isHigh =
-      req.priority === 'high' || HIGH_PRIORITY_TRIGGERS.has(req.trigger);
-    const now = Date.now();
-    const elapsed = now - this.lastCaptureAt;
 
     if (
-      delayOverrideMs === undefined &&
-      !this.inFlight &&
-      elapsed >= SCREENSHOT_MIN_INTERVAL_MS
+      this.callbacks.getCurrentCount() + this.queue.length >=
+      SCREENSHOT_MAX_PER_SESSION
     ) {
-      void this.executeCapture(req, false);
-      return;
+      if (this.callbacks.getCurrentCount() >= SCREENSHOT_MAX_PER_SESSION) {
+        this.callbacks.onCapReached();
+        this.callbacks.onFailed(
+          req,
+          `Screenshot cap reached (${SCREENSHOT_MAX_PER_SESSION}).`,
+          false,
+        );
+        return;
+      }
     }
 
-    // Replace queued capture if empty or incoming request is higher priority
-    if (!this.pendingRequest || isHigh) {
-      this.pendingRequest = req;
+    // Bound FIFO queue size to protect memory during rapid automated clicks
+    if (this.queue.length >= SCREENSHOT_QUEUE_MAX_SIZE) {
+      const dropIndex = this.queue.findIndex(
+        (j) => j.req.trigger !== 'error' && j.req.trigger !== 'manual',
+      );
+      const removed = this.queue.splice(dropIndex >= 0 ? dropIndex : 0, 1)[0];
+      if (removed) {
+        this.callbacks.onFailed(
+          removed.req,
+          'Screenshot queue overflow; capture skipped.',
+          false,
+        );
+      }
     }
 
-    if (this.trailingTimer === null) {
-      const waitMs =
-        delayOverrideMs ?? Math.max(80, SCREENSHOT_MIN_INTERVAL_MS - elapsed);
-      this.trailingTimer = setTimeout(() => {
-        this.trailingTimer = null;
-        const next = this.pendingRequest;
-        this.pendingRequest = null;
-        if (next && !this.inFlight && this.isSessionActive(next.sessionId)) {
-          void this.executeCapture(next, false);
-        }
-      }, waitMs);
+    const job: QueuedCaptureJob = {
+      req,
+      readyAt: Date.now() + Math.max(0, req.settleMs ?? 0),
+      retriedQuota: false,
+    };
+
+    if (req.front) {
+      this.queue.unshift(job);
+    } else {
+      this.queue.push(job);
     }
+
+    this.pump();
   }
 
   async captureNow(req: CaptureRequest): Promise<CaptureOutcome> {
-    if (req.currentCount >= SCREENSHOT_MAX_PER_SESSION) {
-      this.onCapReached();
-      return { capReached: true, error: 'Screenshot cap (300) reached.' };
+    if (this.callbacks.getCurrentCount() >= SCREENSHOT_MAX_PER_SESSION) {
+      this.callbacks.onCapReached();
+      const msg = `Screenshot cap (${SCREENSHOT_MAX_PER_SESSION}) reached.`;
+      this.callbacks.onFailed(req, msg, true);
+      return { capReached: true, error: msg };
     }
     if (this.inFlight) {
       return { error: 'Another screenshot capture is already in progress.' };
     }
-    return this.executeCapture(req, true);
+    return this.executeCapture({ req, readyAt: Date.now(), retriedQuota: false }, true);
+  }
+
+  private pump(): void {
+    if (this.inFlight || this.queue.length === 0) return;
+    if (this.drainTimer !== null) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
+    }
+
+    const next = this.queue[0];
+    if (!next) return;
+
+    const now = Date.now();
+    const rateLimitAt =
+      this.lastCaptureAt > 0
+        ? this.lastCaptureAt + SCREENSHOT_MIN_INTERVAL_MS
+        : now;
+    const waitMs = Math.max(0, next.readyAt - now, rateLimitAt - now);
+
+    if (waitMs > 0) {
+      this.drainTimer = setTimeout(() => {
+        this.drainTimer = null;
+        this.pump();
+      }, waitMs);
+      return;
+    }
+
+    this.queue.shift();
+    void this.executeCapture(next, false);
   }
 
   private async executeCapture(
-    req: CaptureRequest,
+    job: QueuedCaptureJob,
     isManual: boolean,
   ): Promise<CaptureOutcome> {
-    if (!this.isSessionActive(req.sessionId)) {
+    const { req } = job;
+    if (!this.callbacks.isSessionActive(req.sessionId)) {
       return { error: 'Recording session is no longer active.' };
+    }
+
+    if (this.callbacks.getCurrentCount() >= SCREENSHOT_MAX_PER_SESSION) {
+      this.callbacks.onCapReached();
+      const msg = `Screenshot cap (${SCREENSHOT_MAX_PER_SESSION}) reached.`;
+      this.callbacks.onFailed(req, msg, isManual);
+      return { capReached: true, error: msg };
     }
 
     this.inFlight = true;
@@ -263,30 +326,52 @@ export class ScreenshotCapturer {
 
     const task = (async (): Promise<CaptureOutcome> => {
       try {
-        const windowId = await resolveWindowId(req);
-        // Capture JPEG first (smaller intermediate IPC payload than PNG), then transcode to WebP
-        const dataUrl = await chrome.tabs.captureVisibleTab(windowId, {
+        let targetWindowId = req.windowId;
+        if (req.tabId !== undefined) {
+          try {
+            const tab = await chrome.tabs.get(req.tabId);
+            if (!tab.active) {
+              const msg = 'Recorded tab was not active during screenshot capture.';
+              console.warn('[TraceSnap]', msg);
+              this.callbacks.onFailed(req, msg, isManual);
+              return { error: msg };
+            }
+            if (isRestrictedUrl(tab.url)) {
+              const msg = 'Cannot capture screenshots on restricted browser pages.';
+              console.warn('[TraceSnap]', msg);
+              this.callbacks.onFailed(req, msg, isManual);
+              return { error: msg };
+            }
+            if (tab.windowId !== undefined) {
+              targetWindowId = tab.windowId;
+            }
+          } catch {
+            // Fall back to recorded windowId if tab lookup fails transiently
+          }
+        }
+
+        const dataUrl = await chrome.tabs.captureVisibleTab(targetWindowId, {
           format: 'jpeg',
           quality: 80,
         });
         if (!dataUrl) {
           const msg = 'captureVisibleTab returned an empty image.';
           console.warn('[TraceSnap]', msg);
-          this.onError?.(msg);
+          this.callbacks.onFailed(req, msg, isManual);
           return { error: msg };
         }
-        if (!this.isSessionActive(req.sessionId)) {
+        if (!this.callbacks.isSessionActive(req.sessionId)) {
           return {};
         }
 
         const { data, mimeType, width, height } =
-          await dataUrlToImageBytes(dataUrl);
-        if (!this.isSessionActive(req.sessionId)) {
+          await dataUrlToWebpBytes(dataUrl);
+        if (!this.callbacks.isSessionActive(req.sessionId)) {
           return {};
         }
 
         const ext = extensionForMime(mimeType);
-        const seq = String(req.currentCount + 1).padStart(4, '0');
+        const seq = String(this.callbacks.getCurrentCount() + 1).padStart(4, '0');
         const id = `shot-${seq}-${crypto.randomUUID().slice(0, 8)}`;
         const path = `${ARCHIVE_PATHS.screenshotsDir}/${id}.${ext}`;
 
@@ -311,26 +396,32 @@ export class ScreenshotCapturer {
           data,
         });
 
-        this.onCaptured(meta);
+        this.callbacks.onCaptured(meta, req);
         return { meta };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.warn('[TraceSnap] Screenshot capture failed:', message);
 
-        // Retry once automatically if Chrome's sliding-window rate limit hit
+        // Retry once automatically if Chrome's sliding-window quota fired
         if (
           !isManual &&
+          !job.retriedQuota &&
           message.includes('MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND') &&
-          this.isSessionActive(req.sessionId)
+          this.callbacks.isSessionActive(req.sessionId)
         ) {
-          this.schedule(req, 1100);
+          this.queue.unshift({
+            req,
+            readyAt: Date.now() + 650,
+            retriedQuota: true,
+          });
           return { error: message };
         }
 
-        this.onError?.(`Screenshot capture failed: ${message}`);
+        this.callbacks.onFailed(req, message, true);
         return { error: message };
       } finally {
         this.inFlight = false;
+        this.pump();
       }
     })();
 

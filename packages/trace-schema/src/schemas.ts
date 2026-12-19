@@ -31,7 +31,11 @@ export type Viewport = z.infer<typeof ViewportSchema>;
 export const ScreenshotTriggerSchema = z.enum([
   'session_start',
   'click',
+  'click_before',
   'submit',
+  'change',
+  'blur',
+  'input',
   'navigation',
   'error',
   'manual',
@@ -115,12 +119,23 @@ export const ActionTypeSchema = z.enum([
   'click',
   'input',
   'change',
+  'blur',
   'submit',
   'navigation',
   'spa_navigation',
   'key_press',
 ]);
 export type ActionType = z.infer<typeof ActionTypeSchema>;
+
+export const BoundingBoxSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  width: z.number().finite().nonnegative(),
+  height: z.number().finite().nonnegative(),
+  viewportWidth: z.number().finite().positive().optional(),
+  viewportHeight: z.number().finite().positive().optional(),
+});
+export type BoundingBox = z.infer<typeof BoundingBoxSchema>;
 
 export const CoordinatesSchema = z.object({
   x: z.number().finite(),
@@ -146,7 +161,10 @@ export const ActionEventSchema = z.object({
   value: z.string().optional(),
   redacted: z.boolean().optional(),
   coordinates: CoordinatesSchema.optional(),
+  boundingBox: BoundingBoxSchema.optional(),
   screenshotId: z.string().optional(),
+  beforeScreenshotId: z.string().optional(),
+  screenshotWarning: z.string().optional(),
   meta: z.record(z.unknown()).optional(),
 });
 export type ActionEvent = z.infer<typeof ActionEventSchema>;
@@ -231,6 +249,7 @@ export const ConsoleEventSchema = z.object({
   stack: z.string().optional(),
   source: ConsoleSourceSchema.optional(),
   screenshotId: z.string().optional(),
+  screenshotWarning: z.string().optional(),
   redacted: z.boolean().optional(),
 });
 export type ConsoleEvent = z.infer<typeof ConsoleEventSchema>;

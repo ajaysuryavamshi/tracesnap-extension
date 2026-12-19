@@ -353,6 +353,33 @@ body {
   gap: 10px;
 }
 
+.setting-subrow {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+
+.setting-subrow.disabled {
+  opacity: 0.48;
+}
+
+.setting-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mini-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
+
 .setting-block {
   display: flex;
   flex-direction: column;

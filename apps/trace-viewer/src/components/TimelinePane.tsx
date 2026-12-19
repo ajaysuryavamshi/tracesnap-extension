@@ -60,10 +60,15 @@ function getStepLabel(step: TimelineStep): {
       };
     case 'input':
     case 'change':
+    case 'blur':
       return {
         badge: ev.type.toUpperCase(),
         primary: ev.selector?.primary ?? 'input',
-        secondary: ev.value !== undefined ? `= ${ev.value}` : undefined,
+        secondary: ev.redacted
+          ? '[redacted]'
+          : ev.value !== undefined
+            ? `= ${ev.value}`
+            : undefined,
         colorClass: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
       };
     case 'submit':
@@ -94,6 +99,7 @@ function StepIcon({ step }: { step: TimelineStep }) {
       return <MousePointerClick className="h-3.5 w-3.5 text-indigo-400 shrink-0" />;
     case 'input':
     case 'change':
+    case 'blur':
     case 'key_press':
       return <Keyboard className="h-3.5 w-3.5 text-violet-400 shrink-0" />;
     case 'submit':
@@ -244,6 +250,11 @@ export function TimelinePane({
                     {hasShot && (
                       <span title="Has linked screenshot">
                         <Camera className="h-3 w-3 text-sky-400/80 shrink-0" />
+                      </span>
+                    )}
+                    {step.event.screenshotWarning && (
+                      <span title={`Screenshot warning: ${step.event.screenshotWarning}`}>
+                        <AlertTriangle className="h-3 w-3 text-amber-400 shrink-0" />
                       </span>
                     )}
                   </div>
