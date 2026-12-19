@@ -19,7 +19,10 @@ export interface StoredScreenshot {
   id: string;
   sessionId: string;
   meta: ScreenshotMeta;
-  blob: Blob;
+  /** Raw image bytes stored as ArrayBuffer for reliable MV3 Service Worker IDB cloning */
+  data: ArrayBuffer;
+  /** Legacy field for sessions recorded before v0.1.1 */
+  blob?: Blob;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;

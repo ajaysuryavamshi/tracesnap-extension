@@ -200,6 +200,9 @@ const capturer = new ScreenshotCapturer(
     if (!state.sessionId) return;
     screenshotsMeta.push(meta);
     state.counts.screenshots = screenshotsMeta.length;
+    if (state.lastError?.startsWith('Screenshot capture failed:')) {
+      state.lastError = undefined;
+    }
     notifyStateChange(true);
   },
   () => {
@@ -209,6 +212,10 @@ const capturer = new ScreenshotCapturer(
     }
   },
   (sessionId) => state.status === 'recording' && state.sessionId === sessionId,
+  (message) => {
+    state.lastError = message;
+    notifyStateChange(true);
+  },
 );
 
 async function attachBodyToNetworkEvent(
@@ -335,8 +342,17 @@ async function ensureContentScriptsInjected(tabId: number): Promise<void> {
 }
 
 async function getActiveTab(): Promise<chrome.tabs.Tab | undefined> {
-  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  return tabs[0];
+  const focused = await chrome.tabs.query({
+    active: true,
+    windowType: 'normal',
+    lastFocusedWindow: true,
+  });
+  if (focused[0]) return focused[0];
+  const anyNormal = await chrome.tabs.query({
+    active: true,
+    windowType: 'normal',
+  });
+  return anyNormal[0];
 }
 
 function finalizeNetworkEntry(entry: InFlightNetwork): void {
@@ -436,6 +452,7 @@ function recordNavigationAction(
     capturer.schedule({
       sessionId: state.sessionId,
       windowId: state.windowId,
+      tabId: state.tabId ?? undefined,
       trigger: 'navigation',
       relativeMs: event.relativeMs,
       eventId: actionId,
@@ -522,6 +539,7 @@ async function handleStartSession(title?: string): Promise<StateResponse> {
     capturer.schedule({
       sessionId,
       windowId: tab.windowId,
+      tabId: tab.id,
       trigger: 'session_start',
       relativeMs: 0,
       url: redactUrl(url, { enabled: state.redactionEnabled }),
@@ -681,6 +699,7 @@ function handleContentAction(
     capturer.schedule({
       sessionId: state.sessionId,
       windowId: state.windowId,
+      tabId: state.tabId ?? undefined,
       trigger: payload.type,
       relativeMs,
       eventId: actionId,
@@ -748,6 +767,7 @@ function handleContentConsole(
     capturer.schedule({
       sessionId: state.sessionId,
       windowId: state.windowId,
+      tabId: state.tabId ?? undefined,
       trigger: 'error',
       relativeMs,
       eventId,
@@ -829,9 +849,10 @@ chrome.runtime.onMessage.addListener(
             sendResponse({ ok: false, state, error: 'Not currently recording.' });
             return;
           }
-          await capturer.captureNow({
+          const outcome = await capturer.captureNow({
             sessionId: state.sessionId,
             windowId: state.windowId,
+            tabId: state.tabId ?? undefined,
             trigger: 'manual',
             relativeMs: getRelativeMs(Date.now()),
             url: redactUrl(state.finalUrl || state.initialUrl, {
@@ -840,6 +861,14 @@ chrome.runtime.onMessage.addListener(
             currentCount: screenshotsMeta.length,
             priority: 'high',
           });
+          if (!outcome.meta) {
+            sendResponse({
+              ok: false,
+              state,
+              error: outcome.error ?? 'Failed to capture screenshot.',
+            } satisfies StateResponse);
+            return;
+          }
           sendResponse({ ok: true, state } satisfies StateResponse);
         })();
         return true;
@@ -921,6 +950,7 @@ chrome.webNavigation.onCompleted.addListener((details) => {
     capturer.schedule({
       sessionId: state.sessionId,
       windowId: state.windowId,
+      tabId: state.tabId ?? undefined,
       trigger: 'navigation',
       relativeMs: getRelativeMs(Date.now()),
       url: redactUrl(details.url, { enabled: state.redactionEnabled }),

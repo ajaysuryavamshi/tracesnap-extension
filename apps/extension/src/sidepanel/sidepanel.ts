@@ -48,6 +48,7 @@ const btnRefreshHistory = $<HTMLButtonElement>('btn-refresh-history');
 let currentState: ActiveSessionState | null = null;
 let toastTimer: number | null = null;
 let lastRenderedSessionId: string | null = null;
+let lastShownError: string | null = null;
 
 function showToast(
   message: string,
@@ -159,7 +160,12 @@ function renderState(state: ActiveSessionState): void {
   noteDeep.hidden = !isDeep;
 
   if (state.lastError) {
-    showToast(state.lastError, 'warn', 6000);
+    if (state.lastError !== lastShownError) {
+      lastShownError = state.lastError;
+      showToast(state.lastError, 'warn', 7000);
+    }
+  } else {
+    lastShownError = null;
   }
 
   updateTimer();

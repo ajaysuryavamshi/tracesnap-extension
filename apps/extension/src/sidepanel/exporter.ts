@@ -94,7 +94,9 @@ export async function buildTraceZipBlob(
 
   // Store already-compressed WebP/JPEG screenshots without re-deflating
   for (const shot of screenshots) {
-    const bytes = new Uint8Array(await shot.blob.arrayBuffer());
+    const buffer = shot.data ?? (shot.blob ? await shot.blob.arrayBuffer() : undefined);
+    if (!buffer || buffer.byteLength === 0) continue;
+    const bytes = new Uint8Array(buffer);
     const entry = new ZipPassThrough(shot.meta.path);
     zip.add(entry);
     entry.push(bytes, true);

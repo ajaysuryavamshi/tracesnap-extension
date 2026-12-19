@@ -72,7 +72,7 @@ Minimal MV3 permissions in `manifest.json`:
 | `webRequest` | Read-only capture of network metadata, timings, status codes, headers, and correlation IDs. |
 | `debugger` *(optional)* | Requested **only** when the user explicitly enables Deep Mode to capture request/response bodies. |
 
-`host_permissions` uses `["http://*/*", "https://*/*"]` solely so `webRequest` can observe API traffic across applications under test and `captureVisibleTab` continues working across cross-origin navigations during an active recording session.
+`host_permissions` uses `["<all_urls>"]` because Chrome Manifest V3 requires `<all_urls>` (rather than `http://*/*` + `https://*/*`) for `chrome.tabs.captureVisibleTab` when invoked from a Side Panel extension where `activeTab` is not granted, and so `webRequest` can observe API traffic across applications under test.
 
 ### Storage Constraint
 - **Never** write screenshots, network bodies, or unbounded event arrays to `chrome.storage`.
