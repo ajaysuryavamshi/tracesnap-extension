@@ -28,9 +28,7 @@
     "scripting",
     "storage",
     "webNavigation",
-    "webRequest"
-  ],
-  "optional_permissions": [
+    "webRequest",
     "debugger"
   ],
   "host_permissions": [

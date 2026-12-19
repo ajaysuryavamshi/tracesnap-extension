@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ActionEventSchema,
+  ConsoleEventSchema,
   REDACTED_VALUE,
   SessionManifestSchema,
   TRACE_SCHEMA_VERSION,
@@ -276,5 +277,42 @@ describe('ActionEventSchema backward compatibility', () => {
     });
     expect(blur.type).toBe('blur');
     expect(blur.screenshotWarning).toBe('Tab was not active.');
+  });
+});
+
+describe('ConsoleEventSchema third-party origin metadata', () => {
+  it('accepts legacy console events and optional sourceHost / isThirdPartyOrigin', () => {
+    const legacy = ConsoleEventSchema.parse({
+      id: 'con-old',
+      sessionId: 'sess-1',
+      kind: 'console',
+      level: 'warn',
+      timestamp: 1700000001000,
+      relativeMs: 100,
+      url: 'https://app.example.com',
+      text: 'Legacy warning',
+    });
+    expect(legacy.sourceHost).toBeUndefined();
+    expect(legacy.isThirdPartyOrigin).toBeUndefined();
+
+    const thirdParty = ConsoleEventSchema.parse({
+      id: 'con-3p',
+      sessionId: 'sess-1',
+      kind: 'console',
+      level: 'error',
+      timestamp: 1700000002000,
+      relativeMs: 200,
+      url: 'https://app.example.com/contact',
+      text: 'Typeform embed warning',
+      source: {
+        url: 'https://embed.typeform.com/next/embed.js',
+        line: 42,
+        column: 8,
+      },
+      sourceHost: 'embed.typeform.com',
+      isThirdPartyOrigin: true,
+    });
+    expect(thirdParty.sourceHost).toBe('embed.typeform.com');
+    expect(thirdParty.isThirdPartyOrigin).toBe(true);
   });
 });

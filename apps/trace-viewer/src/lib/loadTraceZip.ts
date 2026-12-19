@@ -143,7 +143,7 @@ export async function loadTraceFromFile(file: File): Promise<LoadedTrace> {
       });
       const url = URL.createObjectURL(blob);
       objectUrls.push(url);
-      return { meta, url };
+      return { meta, url, bytes };
     },
   );
 

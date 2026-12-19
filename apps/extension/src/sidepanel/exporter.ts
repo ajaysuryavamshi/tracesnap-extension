@@ -1,4 +1,11 @@
 import {
+  buildOrderedExportItems,
+  exportAndDownloadScreenshots,
+  type ExportProgress,
+  type PdfScreenshotsPerPage,
+  type ScreenshotExportFormat,
+} from '@tracesnap/screenshot-export';
+import {
   ARCHIVE_PATHS,
   SessionManifestSchema,
   type SessionManifest,
@@ -130,4 +137,63 @@ export async function exportSessionZip(
   }
 
   return { fileName, byteSize: blob.size, manifest };
+}
+
+export async function exportScreenshotsOnly(
+  sessionId: string,
+  format: ScreenshotExportFormat,
+  options?: {
+    includeBoundingBox?: boolean;
+    pdfPerPage?: PdfScreenshotsPerPage;
+    onProgress?: (progress: ExportProgress) => void;
+  },
+): Promise<{ fileName: string; byteSize: number; screenshotCount: number }> {
+  // Intentionally skips reading network telemetry — only loads actions & error captions for step labels
+  const [manifest, actions, consoleEvents, screenshots] = await Promise.all([
+    getSessionManifest(sessionId),
+    getSessionActions(sessionId),
+    getSessionConsole(sessionId),
+    getSessionScreenshots(sessionId),
+  ]);
+
+  if (!manifest) {
+    throw new Error('No session manifest found in IndexedDB for this trace.');
+  }
+  if (screenshots.length === 0) {
+    throw new Error('This session has no screenshots to export.');
+  }
+
+  const assets = await Promise.all(
+    screenshots.map(async (shot) => {
+      const buffer =
+        shot.data ?? (shot.blob ? await shot.blob.arrayBuffer() : new ArrayBuffer(0));
+      return {
+        meta: shot.meta,
+        bytes: new Uint8Array(buffer),
+      };
+    }),
+  );
+
+  const items = buildOrderedExportItems(
+    manifest,
+    actions,
+    consoleEvents,
+    assets.filter((a) => a.bytes.byteLength > 0),
+  );
+
+  const artifact = await exportAndDownloadScreenshots(
+    format,
+    { manifest, items },
+    {
+      includeBoundingBox: options?.includeBoundingBox ?? true,
+      pdfPerPage: options?.pdfPerPage ?? 2,
+      onProgress: options?.onProgress,
+    },
+  );
+
+  return {
+    fileName: artifact.fileName,
+    byteSize: artifact.bytes.byteLength,
+    screenshotCount: artifact.screenshotCount,
+  };
 }

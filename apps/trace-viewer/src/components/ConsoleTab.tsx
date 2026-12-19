@@ -53,6 +53,7 @@ function levelStyles(ev: ConsoleEvent): {
 
 export function ConsoleTab({ events, onJumpToTimestamp }: ConsoleTabProps) {
   const [filter, setFilter] = useState<LevelFilter>('all');
+  const [hideThirdParty, setHideThirdParty] = useState(false);
   const [query, setQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
 
@@ -65,20 +66,31 @@ export function ConsoleTab({ events, onJumpToTimestamp }: ConsoleTabProps) {
     });
   };
 
+  const thirdPartyCount = useMemo(
+    () => events.filter((e) => Boolean(e.isThirdPartyOrigin)).length,
+    [events],
+  );
+
+  const visibleBase = useMemo(
+    () => (hideThirdParty ? events.filter((e) => !e.isThirdPartyOrigin) : events),
+    [events, hideThirdParty],
+  );
+
   const counts = useMemo(
     () => ({
-      all: events.length,
-      errors: events.filter((e) => isErrorConsoleLevel(e.level)).length,
-      warn: events.filter((e) => e.level === 'warn').length,
-      info: events.filter((e) => e.level === 'info').length,
-      log: events.filter((e) => e.level === 'log' || e.level === 'debug').length,
+      all: visibleBase.length,
+      errors: visibleBase.filter((e) => isErrorConsoleLevel(e.level)).length,
+      warn: visibleBase.filter((e) => e.level === 'warn').length,
+      info: visibleBase.filter((e) => e.level === 'info').length,
+      log: visibleBase.filter((e) => e.level === 'log' || e.level === 'debug')
+        .length,
     }),
-    [events],
+    [visibleBase],
   );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return events.filter((ev) => {
+    return visibleBase.filter((ev) => {
       if (filter === 'errors' && !isErrorConsoleLevel(ev.level)) return false;
       if (filter === 'warn' && ev.level !== 'warn') return false;
       if (filter === 'info' && ev.level !== 'info') return false;
@@ -89,11 +101,12 @@ export function ConsoleTab({ events, onJumpToTimestamp }: ConsoleTabProps) {
       return (
         ev.text.toLowerCase().includes(q) ||
         ev.level.toLowerCase().includes(q) ||
+        (ev.sourceHost?.toLowerCase().includes(q) ?? false) ||
         (ev.stack?.toLowerCase().includes(q) ?? false) ||
         (ev.source?.url?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [events, filter, query]);
+  }, [visibleBase, filter, query]);
 
   const chips: Array<{ id: LevelFilter; label: string; count: number }> = [
     { id: 'all', label: 'All', count: counts.all },
@@ -135,6 +148,20 @@ export function ConsoleTab({ events, onJumpToTimestamp }: ConsoleTabProps) {
               {c.label} ({c.count})
             </button>
           ))}
+          {thirdPartyCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setHideThirdParty((v) => !v)}
+              title="Toggle embedded third-party script logs & warnings"
+              className={`ml-auto rounded-md px-2 py-0.5 text-[10.5px] font-medium border transition ${
+                hideThirdParty
+                  ? 'border-sky-500/40 bg-sky-950/70 text-sky-200'
+                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {hideThirdParty ? 'Showing 1st-party' : `Hide 3rd-party (${thirdPartyCount})`}
+            </button>
+          )}
         </div>
       </div>
 
@@ -176,6 +203,18 @@ export function ConsoleTab({ events, onJumpToTimestamp }: ConsoleTabProps) {
                     >
                       {ev.level}
                     </span>
+                    {ev.isThirdPartyOrigin && (
+                      <span
+                        title={
+                          ev.sourceHost
+                            ? `Third-party origin: ${ev.sourceHost}`
+                            : 'Third-party origin script'
+                        }
+                        className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-px text-[9.5px] font-medium text-slate-400 truncate max-w-[140px]"
+                      >
+                        3rd-party{ev.sourceHost ? `: ${ev.sourceHost}` : ''}
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"

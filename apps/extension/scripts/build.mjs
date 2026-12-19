@@ -6,9 +6,14 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
 const outDir = resolve(rootDir, 'dist');
 const schemaSrc = resolve(rootDir, '../../packages/trace-schema/src/index.ts');
+const exportSrc = resolve(
+  rootDir,
+  '../../packages/screenshot-export/src/index.ts',
+);
 
 const sharedAlias = {
   '@tracesnap/trace-schema': schemaSrc,
+  '@tracesnap/screenshot-export': exportSrc,
 };
 
 async function run() {

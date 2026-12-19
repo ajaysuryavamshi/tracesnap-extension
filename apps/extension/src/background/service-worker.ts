@@ -579,7 +579,7 @@ async function handleStartSession(title?: string): Promise<StateResponse> {
     state.debuggerAttached = attached;
     if (!attached) {
       state.lastError =
-        'Deep Mode debugger permission not granted or tab restricted. Recording in Standard Mode.';
+        'Unable to attach debugger for Deep Mode (tab may be restricted or another debugger is attached). Recording in Standard Mode.';
     }
   }
 
@@ -689,7 +689,7 @@ async function handleSetCaptureMode(mode: CaptureMode): Promise<StateResponse> {
     state.debuggerAttached = attached;
     if (!attached) {
       state.lastError =
-        'Unable to attach debugger. Grant the optional debugger permission to enable Deep Mode.';
+        'Unable to attach debugger (tab may be restricted or another debugger is already attached).';
     }
   } else if (mode === 'standard' && deepDebugger.isAttached) {
     await deepDebugger.detach();
@@ -834,68 +834,93 @@ function handleContentConsole(
   payload: ContentConsolePayload,
   sender: chrome.runtime.MessageSender,
 ): void {
-  if (
-    state.status !== 'recording' ||
-    !state.sessionId ||
-    sender.tab?.id !== state.tabId
-  ) {
-    return;
-  }
+  try {
+    if (
+      state.status !== 'recording' ||
+      !state.sessionId ||
+      sender.tab?.id !== state.tabId
+    ) {
+      return;
+    }
 
-  const redactOpts = { enabled: state.redactionEnabled };
-  const cleanUrl = redactUrl(payload.url, redactOpts);
-  const cleanText = redactStringSecrets(payload.text, redactOpts);
-  const cleanStack = payload.stack
-    ? redactStringSecrets(payload.stack, redactOpts)
-    : undefined;
-  const cleanArgs = payload.args
-    ? (redactObject(payload.args, redactOpts) as unknown[])
-    : undefined;
+    const redactOpts = { enabled: state.redactionEnabled };
+    const cleanUrl = redactUrl(payload.url, redactOpts);
+    const cleanText = redactStringSecrets(payload.text, redactOpts);
+    const cleanStack = payload.stack
+      ? redactStringSecrets(payload.stack, redactOpts)
+      : undefined;
+    const cleanArgs = payload.args
+      ? (redactObject(payload.args, redactOpts) as unknown[])
+      : undefined;
 
-  const isError =
-    payload.level === 'error' ||
-    payload.level === 'pageerror' ||
-    payload.level === 'unhandledrejection';
+    // Defensively derive sourceHost / isThirdPartyOrigin if content script omitted them
+    let sourceHost = payload.sourceHost;
+    let isThirdPartyOrigin = payload.isThirdPartyOrigin;
+    if (!sourceHost && payload.source?.url) {
+      try {
+        const srcHost = new URL(payload.source.url).host;
+        const pageHost = new URL(payload.url).host;
+        if (srcHost) {
+          sourceHost = srcHost;
+          if (isThirdPartyOrigin === undefined && pageHost) {
+            isThirdPartyOrigin =
+              srcHost.toLowerCase() !== pageHost.toLowerCase();
+          }
+        }
+      } catch {
+        // Leave undefined when URL cannot be parsed
+      }
+    }
 
-  const eventId = `con-${crypto.randomUUID().slice(0, 12)}`;
-  const relativeMs = getRelativeMs(payload.timestamp);
+    const isError =
+      payload.level === 'error' ||
+      payload.level === 'pageerror' ||
+      payload.level === 'unhandledrejection';
 
-  const event: ConsoleEvent = {
-    id: eventId,
-    sessionId: state.sessionId,
-    kind: 'console',
-    level: payload.level,
-    timestamp: payload.timestamp,
-    relativeMs,
-    url: cleanUrl,
-    text: cleanText,
-    args: cleanArgs,
-    stack: cleanStack,
-    source: payload.source,
-    redacted: state.redactionEnabled,
-  };
+    const eventId = `con-${crypto.randomUUID().slice(0, 12)}`;
+    const relativeMs = getRelativeMs(payload.timestamp);
 
-  state.counts.console += 1;
-  if (isError) {
-    state.counts.errors += 1;
-  }
-
-  trackWrite(saveConsoleEvent(event));
-  notifyStateChange();
-
-  if (isError && state.autoCaptureScreenshots && state.windowId !== null) {
-    capturer.enqueue({
+    const event: ConsoleEvent = {
+      id: eventId,
       sessionId: state.sessionId,
-      windowId: state.windowId,
-      tabId: state.tabId ?? undefined,
-      trigger: 'error',
+      kind: 'console',
+      level: payload.level,
+      timestamp: payload.timestamp,
       relativeMs,
-      eventId,
-      eventKind: 'console',
-      slot: 'after',
       url: cleanUrl,
-      settleMs: 0,
-    });
+      text: cleanText,
+      args: cleanArgs,
+      stack: cleanStack,
+      source: payload.source,
+      sourceHost,
+      isThirdPartyOrigin,
+      redacted: state.redactionEnabled,
+    };
+
+    state.counts.console += 1;
+    if (isError) {
+      state.counts.errors += 1;
+    }
+
+    trackWrite(saveConsoleEvent(event));
+    notifyStateChange();
+
+    if (isError && state.autoCaptureScreenshots && state.windowId !== null) {
+      capturer.enqueue({
+        sessionId: state.sessionId,
+        windowId: state.windowId,
+        tabId: state.tabId ?? undefined,
+        trigger: 'error',
+        relativeMs,
+        eventId,
+        eventKind: 'console',
+        slot: 'after',
+        url: cleanUrl,
+        settleMs: 0,
+      });
+    }
+  } catch {
+    // Strictly isolate forwarded page logs — never surface via chrome.runtime error paths
   }
 }
 

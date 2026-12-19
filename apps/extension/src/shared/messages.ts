@@ -68,6 +68,8 @@ export interface ContentConsolePayload {
   args?: unknown[];
   stack?: string;
   source?: ConsoleSource;
+  sourceHost?: string;
+  isThirdPartyOrigin?: boolean;
 }
 
 export type RuntimeMessage =

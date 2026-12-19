@@ -8,8 +8,9 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build -w @tracesnap/trace-schema && npm run build -w @tracesnap/extension && npm run build -w @tracesnap/trace-viewer",
+    "build": "npm run build -w @tracesnap/trace-schema && npm run build -w @tracesnap/screenshot-export && npm run build -w @tracesnap/extension && npm run build -w @tracesnap/trace-viewer",
     "build:schema": "npm run build -w @tracesnap/trace-schema",
+    "build:export": "npm run build -w @tracesnap/screenshot-export",
     "build:extension": "npm run build -w @tracesnap/extension",
     "build:viewer": "npm run build -w @tracesnap/trace-viewer",
     "dev:viewer": "npm run dev -w @tracesnap/trace-viewer",

@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tracesnap/screenshot-export": "*",
     "@tracesnap/trace-schema": "*",
     "fflate": "^0.8.2",
     "lucide-react": "^0.468.0",

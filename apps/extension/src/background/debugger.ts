@@ -71,12 +71,7 @@ export class DeepModeDebugger {
   }
 
   async hasPermission(): Promise<boolean> {
-    if (!chrome.permissions?.contains) return false;
-    try {
-      return await chrome.permissions.contains({ permissions: ['debugger'] });
-    } catch {
-      return false;
-    }
+    return Boolean(chrome.debugger);
   }
 
   async attach(tabId: number): Promise<boolean> {

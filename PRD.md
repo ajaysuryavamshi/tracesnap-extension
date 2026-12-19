@@ -70,7 +70,7 @@ Minimal MV3 permissions in `manifest.json`:
 | `storage` | Store lightweight session metadata (`chrome.storage.session`) and user preferences (`chrome.storage.local`). Never used for screenshots or large payloads. |
 | `webNavigation` | Authoritative navigation and SPA history state (`historyStateUpdated`) events. |
 | `webRequest` | Read-only capture of network metadata, timings, status codes, headers, and correlation IDs. |
-| `debugger` *(optional)* | Requested **only** when the user explicitly enables Deep Mode to capture request/response bodies. |
+| `debugger` | Declared in `permissions` (Chrome MV3 does not allow `debugger` in `optional_permissions`), but attached **only** when the user explicitly enables Deep Mode to capture request/response bodies. |
 
 `host_permissions` uses `["<all_urls>"]` because Chrome Manifest V3 requires `<all_urls>` (rather than `http://*/*` + `https://*/*`) for `chrome.tabs.captureVisibleTab` when invoked from a Side Panel extension where `activeTab` is not granted, and so `webRequest` can observe API traffic across applications under test.
 

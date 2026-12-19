@@ -11,6 +11,8 @@ export type InspectorTab = 'network' | 'console' | 'metadata';
 export interface LoadedScreenshot {
   meta: ScreenshotMeta;
   url: string;
+  /** Raw extracted image bytes (for zero-copy Screenshots Only export) */
+  bytes?: Uint8Array;
 }
 
 export interface LoadedTrace {

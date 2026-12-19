@@ -45,14 +45,15 @@ const TEXT_INPUT_TYPES = new Set([
 
   function safeSendMessage(message: RuntimeMessage): void {
     try {
+      if (!chrome?.runtime?.id) return;
       const p = chrome.runtime.sendMessage(message);
       if (p && typeof p.catch === 'function') {
         p.catch(() => {
-          // Service worker may be restarting or extension reloaded
+          // Service worker may be restarting or extension reloaded — never surface as error
         });
       }
     } catch {
-      // Extension context invalidated
+      // Extension context invalidated — never re-throw
     }
   }
 

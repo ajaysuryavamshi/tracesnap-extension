@@ -84,6 +84,33 @@
             New
           </button>
         </div>
+
+        <div class="export-shots-box">
+          <div class="export-shots-head">
+            <span class="field-label">Screenshots Only Export</span>
+            <label class="checkbox-inline" title="Draw bounding box &amp; click dot overlay onto click screenshots">
+              <input id="chk-export-overlay" type="checkbox" checked />
+              <span>Click highlight</span>
+            </label>
+          </div>
+          <div class="export-shots-row">
+            <select id="select-shots-format" class="select-input" aria-label="Screenshots export format">
+              <option value="zip">ZIP (Images only)</option>
+              <option value="pdf-2">PDF (2 per page)</option>
+              <option value="pdf-1">PDF (1 per page)</option>
+              <option value="docx">Word (.docx)</option>
+            </select>
+            <button
+              id="btn-export-shots"
+              class="btn btn-secondary btn-export-shots"
+              type="button"
+              disabled
+            >
+              Export Shots
+            </button>
+          </div>
+          <p id="export-progress" class="inline-note" hidden></p>
+        </div>
       </section>
 
       <section class="card">
@@ -193,7 +220,7 @@
             Captures actions, throttled WebP screenshots, console logs, and network metadata + correlation headers (<code>E2ERequestID</code>, <code>traceparent</code>) silently.
           </p>
           <p id="mode-deep-note" class="inline-note note-warn" hidden>
-            <strong>Debugging bar notice:</strong> Deep Mode requests the optional <code>debugger</code> permission to capture request/response bodies. Chrome will display a yellow/grey <em>&ldquo;started debugging this browser&rdquo;</em> bar while recording.
+            <strong>Debugging bar notice:</strong> Deep Mode attaches Chrome&rsquo;s <code>debugger</code> API only while recording to capture request/response bodies. Chrome will display a yellow/grey <em>&ldquo;started debugging this browser&rdquo;</em> bar during capture.
           </p>
         </div>
       </section>

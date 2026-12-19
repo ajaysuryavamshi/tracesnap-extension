@@ -8,6 +8,10 @@ export default defineConfig({
         __dirname,
         '../../packages/trace-schema/src/index.ts',
       ),
+      '@tracesnap/screenshot-export': resolve(
+        __dirname,
+        '../../packages/screenshot-export/src/index.ts',
+      ),
     },
   },
   test: {

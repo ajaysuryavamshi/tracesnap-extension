@@ -248,6 +248,8 @@ export const ConsoleEventSchema = z.object({
   args: z.array(z.unknown()).optional(),
   stack: z.string().optional(),
   source: ConsoleSourceSchema.optional(),
+  sourceHost: z.string().optional(),
+  isThirdPartyOrigin: z.boolean().optional(),
   screenshotId: z.string().optional(),
   screenshotWarning: z.string().optional(),
   redacted: z.boolean().optional(),

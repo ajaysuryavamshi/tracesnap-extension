@@ -6,7 +6,11 @@ import type {
   RuntimeMessage,
   StateResponse,
 } from '../shared/messages';
-import { exportSessionZip } from './exporter';
+import type {
+  PdfScreenshotsPerPage,
+  ScreenshotExportFormat,
+} from '@tracesnap/screenshot-export';
+import { exportScreenshotsOnly, exportSessionZip } from './exporter';
 
 function $<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -25,6 +29,10 @@ const btnResume = $<HTMLButtonElement>('btn-resume');
 const btnStop = $<HTMLButtonElement>('btn-stop');
 const btnSnapshot = $<HTMLButtonElement>('btn-snapshot');
 const btnExport = $<HTMLButtonElement>('btn-export');
+const btnExportShots = $<HTMLButtonElement>('btn-export-shots');
+const selectShotsFormat = $<HTMLSelectElement>('select-shots-format');
+const chkExportOverlay = $<HTMLInputElement>('chk-export-overlay');
+const elExportProgress = $<HTMLParagraphElement>('export-progress');
 const btnNew = $<HTMLButtonElement>('btn-new');
 
 const elCountTotal = $<HTMLSpanElement>('count-total');
@@ -136,6 +144,7 @@ function renderState(state: ActiveSessionState): void {
 
   btnSnapshot.disabled = !isRecording;
   btnExport.disabled = !state.sessionId;
+  btnExportShots.disabled = !state.sessionId || state.counts.screenshots === 0;
   elSessionTitle.disabled = isRecording || isPaused;
 
   if (state.sessionId !== lastRenderedSessionId) {
@@ -297,21 +306,8 @@ async function runExport(
 }
 
 async function handleModeSelect(mode: CaptureMode): Promise<void> {
-  if (mode === 'deep') {
-    // Call request() directly within the click gesture; resolves true if already granted.
-    const granted = await chrome.permissions.request({
-      permissions: ['debugger'],
-    });
-    if (!granted) {
-      showToast(
-        'Deep Mode requires the optional debugger permission. Staying in Standard Mode.',
-        'warn',
-      );
-      return;
-    }
-  }
-
-  const resp = await sendMessage({ type: 'SET_CAPTURE_MODE', mode });
+  const safeMode: CaptureMode = mode === 'deep' ? 'deep' : 'standard';
+  const resp = await sendMessage({ type: 'SET_CAPTURE_MODE', mode: safeMode });
   renderState(resp.state);
 }
 
@@ -369,6 +365,56 @@ btnSnapshot.addEventListener('click', async () => {
 btnExport.addEventListener('click', () => {
   if (!currentState?.sessionId) return;
   void runExport(currentState.sessionId, btnExport);
+});
+
+btnExportShots.addEventListener('click', async () => {
+  if (!currentState?.sessionId) return;
+  const sessionId = currentState.sessionId;
+  const rawChoice = selectShotsFormat.value;
+  let format: ScreenshotExportFormat = 'zip';
+  let pdfPerPage: PdfScreenshotsPerPage = 2;
+  if (rawChoice === 'pdf-1') {
+    format = 'pdf';
+    pdfPerPage = 1;
+  } else if (rawChoice === 'pdf-2') {
+    format = 'pdf';
+    pdfPerPage = 2;
+  } else if (rawChoice === 'docx') {
+    format = 'docx';
+  }
+
+  const originalText = btnExportShots.textContent;
+  btnExportShots.disabled = true;
+  btnExportShots.textContent = 'Exporting...';
+  elExportProgress.hidden = false;
+  elExportProgress.textContent = 'Preparing screenshots...';
+
+  try {
+    await sendMessage({ type: 'FLUSH_SESSION' });
+    const result = await exportScreenshotsOnly(sessionId, format, {
+      includeBoundingBox: chkExportOverlay.checked,
+      pdfPerPage,
+      onProgress: (p) => {
+        elExportProgress.textContent = p.phase;
+      },
+    });
+    showToast(
+      `Exported ${result.fileName} (${result.screenshotCount} shots · ${formatBytes(result.byteSize)})`,
+      'ok',
+      5000,
+    );
+  } catch (err) {
+    showToast(
+      err instanceof Error ? err.message : 'Screenshots export failed.',
+      'error',
+      6000,
+    );
+  } finally {
+    elExportProgress.hidden = true;
+    btnExportShots.textContent = originalText;
+    btnExportShots.disabled =
+      !currentState?.sessionId || currentState.counts.screenshots === 0;
+  }
 });
 
 toggleRedaction.addEventListener('change', async () => {
